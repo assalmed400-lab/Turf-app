@@ -2,17 +2,106 @@ import streamlit as st
 import re
 import pandas as pd
 
-st.set_page_config(page_title="محلل السباقات الذكي", page_icon="🏇", layout="centered")
+st.set_page_config(page_title="محلل السباقات الشامل", page_icon="🏇", layout="centered")
 
-st.title("🏇 محلل السباقات الذكي")
-st.write("انسخ صفحة السباق من موقع Geny وألصقها في المربع بالأسفل:")
+st.title("🏇 محلل السباقات الذكي (Geny + RAS)")
+st.write("ألصق نص السباق من **Geny** أو من **Racing and Sports (Neurals)** وسيتعرف عليه التطبيق تلقائياً:")
 
-raw_page_text = st.text_area("نص صفحة السباق:", height=150, placeholder="ألصق النص المنسوخ هنا...")
+raw_page_text = st.text_area("نص صفحة السباق:", height=160, placeholder="ألصق النص المنسوخ هنا...")
 
 if st.button("🚀 تحليل السباق الآن", use_container_width=True):
     if not raw_page_text.strip():
         st.warning("⚠️ المربع فارغ! ألصق نص صفحة السباق أولاً.")
+    
+    # ==========================================================
+    # المسار الأول: إذا كان النص من موقع Racing and Sports (RAS)
+    # ==========================================================
+    elif "Neurals" in raw_page_text or "TABHorse" in raw_page_text or "TABHORSE" in raw_page_text:
+        st.info("📡 تم التعرف على بيانات **Racing and Sports (Neurals)**")
+        
+        # استخراج بيانات الجدول الأول (TAB, Horse, Jockey, Trainer, WT, NR, PR, BP)
+        # النمط يبحث عن: [رقم الخيل] [الاسم] [الوزن] [NR] $[PR] [BP]
+        pattern_ras = r'\b(\d{1,2})([A-Z\'\-\s]+?)(\d{2}\.\d)(\d+\.\d+)\$(\d+(?:\.\d+)?)(\d{1,2})\b'
+        matches = re.findall(pattern_ras, raw_page_text)
+        
+        # استخراج مؤشرات السرعة والفارس والمدرب من الجدول الثاني (TIM, JAT, JT)
+        # النمط يبحث عن: [TAB][HORSE][NR][HCP][PC][FC][TIM][JAT][AJT][BP]...
+        detail_pattern = r'\b(\d{1,2})([A-Z\'\-\s]+?)(\d+\.\d+)(\d{2})(\d+)(\d+)(\d+)(\d+)'
+        
+        ras_results = []
+        if matches:
+            max_nr = max([float(m[3]) for m in matches]) if matches else 1.0
+            for m in matches:
+                tab_num = int(m[0])
+                full_text = m[1].strip()
+                wt = float(m[2])
+                nr_score = float(m[3])
+                price = float(m[4])
+                bp = int(m[5])
+                
+                # استخراج اسم الحصان فقط (أول كلمتين أو ثلاث بأحرف كبيرة)
+                horse_name = full_text[:18].strip()
+                
+                # حساب التقييم الذكي لمؤشرات RAS
+                score = 0.0
+                reasons = []
+                
+                # 1. مؤشر الشبكة العصبية NR (حتى 50 نقطة)
+                nr_pts = (nr_score / max_nr) * 50
+                score += nr_pts
+                if nr_score == max_nr:
+                    reasons.append("🧠 أعلى تقييم عصبي (NR)")
+                elif nr_pts >= 35:
+                    reasons.append("⚡ تقييم NR قوي")
+                
+                # 2. أفضلية البوابة الداخلية (BP 1-4)
+                if 1 <= bp <= 4:
+                    score += 12
+                    reasons.append(f"🚪 بوابة داخلية ({bp})")
+                elif bp >= 10:
+                    score -= 4
+                
+                # 3. ميزة الوزن الخفيف
+                if wt <= 55.5:
+                    score += 8
+                    reasons.append(f"⚖️ وزن خفيف ({wt}kg)")
+                
+                # 4. القيمة مقارنة بالسعر المتوقع (PR)
+                if price <= 4.5:
+                    score += 10
+                    reasons.append("🔥 مرشح السوق")
+                elif nr_pts >= 30 and price >= 8.0:
+                    score += 12
+                    reasons.append(f"💎 قيمة خفية (${price})")
+                
+                ras_results.append({
+                    'رقم': f"#{tab_num}",
+                    'الحصان': horse_name,
+                    'البوابة': bp,
+                    'NR_مؤشر': nr_score,
+                    'السعر_PR': f"${price}",
+                    'التقييم_الكلي': round(score, 1),
+                    'أسباب_القوة': " + ".join(reasons) if reasons else "-"
+                })
+                
+            df_ras = pd.DataFrame(ras_results).sort_values(by='التقييم_الكلي', ascending=False)
+            st.success(f"✅ تم تحليل {len(df_ras)} خيول بنجاح من مؤشرات RAS!")
+            st.dataframe(df_ras, use_container_width=True, hide_index=True)
+            
+            top_ras = df_ras['رقم'].tolist()
+            st.subheader("🎯 الخلاصة المقترحة")
+            if len(top_ras) >= 2:
+                st.info(f"**الركيزة الأساسية (Base):** {top_ras[0]} و {top_ras[1]}")
+            if len(top_ras) >= 4:
+                st.write(f"**المكملات (Trio):** {top_ras[2]} ، {top_ras[3]}")
+        else:
+            st.error("❌ لم يتمكن الكود من قراءة جدول RAS، تأكد من نسخ جدول الخيول بالكامل.")
+
+    # ==========================================================
+    # المسار الثاني: إذا كان النص من موقع Geny
+    # ==========================================================
     else:
+        st.info("📡 تم التعرف على بيانات **Geny Courses**")
         press_scores = {}
         if "Favoris" in raw_page_text:
             _, _, fav_sec = raw_page_text.partition("Favoris")
@@ -130,7 +219,3 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
             st.dataframe(df.head(7), use_container_width=True, hide_index=True)
             
             top_list = df['الحصان'].tolist()
-            st.subheader("🎯 الخلاصة المقترحة")
-            st.info(f"**الركيزة الأساسية (Base):** {top_list.pop(0)} و {top_list.pop(0)}")
-            if len(top_list) >= 3:
-                st.write(f"**المكملات (Trio / Quinté):** {top_list.pop(0)} ، {top_list.pop(0)} ، {top_list.pop(0)}")
