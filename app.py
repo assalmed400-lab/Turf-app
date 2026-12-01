@@ -42,7 +42,7 @@ def parse_ras(text):
         pr_match = re.search(r'\$(\d+(?:\.\d+)?)', block)
         pr_str = f"${pr_match.group(1)}" if pr_match else "-"
 
-        # 2. استخراج اسم الحصان (حروف كبيرة فقط، كلمتان أو أكثر أو كلمة طويلة)
+        # 2. استخراج اسم الحصان (حروف كبيرة فقط)
         name_candidates = re.findall(r'\b[A-Z]{3,}(?:\s+[A-Z]{2,})*\b', block)
         valid_names = [
             n for n in name_candidates 
@@ -58,8 +58,8 @@ def parse_ras(text):
 
         # 3. استخراج رقم الحصان الحقيقي (عدد صحيح بين 1 و 24)
         horse_num = "?"
-        # البحث عن رقم يسبق اسم الحصان مباشرة أو في بداية السطر
-        before_name = block.split(horse_name)
+        # أخذ الجزء الذي يسبق اسم الحصان [0] لتجنب خطأ القائمة
+        before_name = block.split(horse_name)[0]
         nums_before = re.findall(r'\b(\d{1,2})\b', before_name)
         for n in reversed(nums_before):
             if 1 <= int(n) <= 24:
@@ -97,7 +97,7 @@ def parse_geny(text):
     horses = []
     lines = [line.strip() for line in text.split('\n') if line.strip()]
     
-    # البحث عن سطور الخيول في Geny (رقم + اسم الحصان + سجل Musique)
+    # البحث عن سطور الخيول في Geny
     for i, line in enumerate(lines):
         m = re.match(r'^(\d{1,2})\s+([A-ZÀ-Ÿ\s\'-]{3,})$', line)
         if m:
@@ -110,7 +110,7 @@ def parse_geny(text):
             score = 0
             reasons = []
             
-            # نقاط السجل (Musique) لآخر مشاركات
+            # نقاط السجل (Musique)
             musique_match = re.search(r'\b([1-9pDa][a-zA-Z0-9\(\)]{2,})\b', context)
             if musique_match:
                 mus = musique_match.group(1)
@@ -165,14 +165,13 @@ if raw_text:
         df_res = parse_ras(raw_text)
         if not df_res.empty:
             st.success(f"✅ تم تحليل {len(df_res)} خيول بنجاح من مؤشرات RAS!")
-            # عرض كل الخيول المستخرجة بدون اقتطاع
             st.dataframe(df_res, use_container_width=True, hide_index=True)
             
             # الخلاصة المقترحة
             st.subheader("🎯 الخلاصة المقترحة")
             top_horses = df_res["رقم"].tolist()
             if len(top_horses) >= 2:
-                st.info(f"**الركيزة الأساسية (Base):** {top_horses} و {top_horses}")
+                st.info(f"**الركيزة الأساسية (Base):** {top_horses[0]} و {top_horses[1]}")
             if len(top_horses) >= 5:
                 st.write(f"**المكملات (Trio):** {' ، '.join(top_horses[2:5])}")
             if len(top_horses) >= 7:
@@ -190,7 +189,7 @@ if raw_text:
             st.subheader("🎯 الخلاصة المقترحة")
             top_horses = df_res["رقم"].tolist()
             if len(top_horses) >= 2:
-                st.info(f"**الركيزة الأساسية (Base):** {top_horses} و {top_horses}")
+                st.info(f"**الركيزة الأساسية (Base):** {top_horses[0]} و {top_horses[1]}")
             if len(top_horses) >= 5:
                 st.write(f"**المكملات (Trio / Quinté):** {' ، '.join(top_horses[2:6])}")
         else:
