@@ -1,4 +1,4 @@
-٨import streamlit as st
+import streamlit as st
 import re
 import pandas as pd
 
@@ -12,96 +12,87 @@ raw_page_text = st.text_area("نص صفحة السباق:", height=160, placehol
 if st.button("🚀 تحليل السباق الآن", use_container_width=True):
     if not raw_page_text.strip():
         st.warning("⚠️ المربع فارغ! ألصق نص صفحة السباق أولاً.")
-
+    
     # ==========================================================
-    # المسار الأول: إذا كان النص من موقع Racing and Sports (RAS)
+    # المسار الأول: بيانات Racing and Sports (RAS)
     # ==========================================================
     elif "Neurals" in raw_page_text or "TABHorse" in raw_page_text or "TABHORSE" in raw_page_text:
         st.info("📡 تم التعرف على بيانات **Racing and Sports (Neurals)**")
-
-        # النمط يبحث عن: [رقم الخيل] [الاسم] [الوزن] [NR] $[PR] [BP]
-        pattern_ras = r'(?<!\d)(\d{1,2})([A-Z\'\-\s]+?)(\d{2}\.\d)(\d+\.\d+)\$(\d+(?:\.\d+)?)(\d{1,2})\b'
-        matches = re.findall(pattern_ras, raw_page_text)
-
+        
+        # البحث عن الجدول الأول باستخدام المجموعات المسماة لتجنب أقواس الفهرسة
+        first_table, _, _ = raw_page_text.partition("Set Preference Scale")
+        pattern_ras = r'(?P<tab>\d{1,2})(?P<names>[A-Z\'\-\s]+?)(?P<wt>\d{2}\.\d)(?P<nr>\d+\.\d+)\$(?P<pr>\d+(?:\.\d+)?)(?P<bp>\d{1,2})\b'
+        
+        matches = list(re.finditer(pattern_ras, first_table))
         ras_results = []
+        
         if matches:
-            max_nr = max([float(m[3]) for m in matches]) if matches else 1.0
+            max_nr = max(float(m.group('nr')) for m in matches)
             for m in matches:
-                tab_num = int(m[0])
-                # تجاهل الأرقام الخاطئة التي ليست أرقام خيول (مثل 95 أو 39)
-                if not (1 <= tab_num <= 24):
-                    continue
-                full_text = m[1].strip()
-                wt = float(m[2])
-                nr_score = float(m[3])
-                price = float(m[4])
-                bp = int(m[5])
-
-                # استخراج اسم الحصان فقط
-                horse_name = full_text[:18].strip()
-
-                # حساب التقييم الذكي لمؤشرات RAS
+                tab_num = int(m.group('tab'))
+                raw_names = m.group('names').strip()
+                wt = float(m.group('wt'))
+                nr_score = float(m.group('nr'))
+                price = float(m.group('pr'))
+                bp = int(m.group('bp'))
+                
+                horse_name = raw_names[:16].strip()
                 score = 0.0
                 reasons = []
-
-                # 1. مؤشر الشبكة العصبية NR (حتى 50 نقطة)
+                
                 nr_pts = (nr_score / max_nr) * 50
                 score += nr_pts
                 if nr_score == max_nr:
-                    reasons.append("🧠 أعلى تقييم عصبي (NR)")
+                    reasons.append("🧠 أعلى تقييم NR")
                 elif nr_pts >= 35:
-                    reasons.append("⚡ تقييم NR قوي")
-
-                # 2. أفضلية البوابة الداخلية (BP 1-4)
+                    reasons.append("⚡ NR قوي")
+                
                 if 1 <= bp <= 4:
                     score += 12
-                    reasons.append(f"🚪 بوابة داخلية ({bp})")
+                    reasons.append(f"🚪 بوابة({bp})")
                 elif bp >= 10:
                     score -= 4
-
-                # 3. ميزة الوزن الخفيف
+                
                 if wt <= 55.5:
                     score += 8
-                    reasons.append(f"⚖️ وزن خفيف ({wt}kg)")
-
-                # 4. القيمة مقارنة بالسعر المتوقع (PR)
+                    reasons.append(f"⚖️ وزن خفيف({wt})")
+                
                 if price <= 4.5:
                     score += 10
-                    reasons.append("🔥 مرشح السوق")
+                    reasons.append("🔥 مرشح")
                 elif nr_pts >= 30 and price >= 8.0:
                     score += 12
-                    reasons.append(f"💎 قيمة خفية (${price})")
-
+                    reasons.append(f"💎 قيمة(${price})")
+                
                 ras_results.append({
                     'رقم': f"#{tab_num}",
                     'الحصان': horse_name,
                     'البوابة': bp,
                     'NR_مؤشر': nr_score,
                     'السعر_PR': f"${price}",
-                    'التقييم_الكلي': round(score, 1),
+                    'التقييم': round(score, 1),
                     'أسباب_القوة': " + ".join(reasons) if reasons else "-"
                 })
-
-            df_ras = pd.DataFrame(ras_results).sort_values(by='التقييم_الكلي', ascending=False)
+                
+            df_ras = pd.DataFrame(ras_results).sort_values(by='التقييم', ascending=False)
             st.success(f"✅ تم تحليل {len(df_ras)} خيول بنجاح من مؤشرات RAS!")
             st.dataframe(df_ras, use_container_width=True, hide_index=True)
-
+            
             top_ras = df_ras['رقم'].tolist()
             st.subheader("🎯 الخلاصة المقترحة")
             if len(top_ras) >= 2:
-                st.info(f"**الركيزة الأساسية (Base):** {top_ras[0]} و {top_ras[1]}")
-            if len(top_ras) >= 4:
-                st.write(f"**المكملات (Trio):** {top_ras[2]} ، {top_ras[3]}")
+                st.info(f"**الركيزة الأساسية (Base):** {top_ras.pop(0)} و {top_ras.pop(0)}")
+            if len(top_ras) >= 2:
+                st.write(f"**المكملات (Trio):** {top_ras.pop(0)} ، {top_ras.pop(0)}")
         else:
-            st.error("❌ لم يتمكن الكود من قراءة جدول RAS، تأكد من نسخ جدول الخيول بالكامل.")
+            st.error("❌ لم يتم العثور على الجدول الأول، تأكد من نسخ الصفحة من الأعلى (من اسم السباق) إلى الأسفل.")
 
     # ==========================================================
-    # المسار الثاني: إذا كان النص من موقع Geny
+    # المسار الثاني: بيانات Geny Courses
     # ==========================================================
     else:
         st.info("📡 تم التعرف على بيانات **Geny Courses**")
         press_scores = {}
-
         if "Favoris" in raw_page_text:
             _, _, fav_sec = raw_page_text.partition("Favoris")
             fav_part, _, opp_part = fav_sec.partition("Opposants")
@@ -114,10 +105,12 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
         if "Synthèse de la presse" in raw_page_text:
             _, _, syn_sec = raw_page_text.partition("Synthèse de la presse")
             syn_sec, _, _ = syn_sec.partition("COURSES DE RÉFÉRENCE")
-            for h_s, pts_s in re.findall(r'\b(\d{1,2})\s+Casaque\s+.*?\b(\d{1,3})\s*pts\b', syn_sec):
-                press_scores[int(h_s)] = press_scores.get(int(h_s), 0) + (int(pts_s) / 3)
-            for h_s, fois_s in re.findall(r'\b(\d{1,2})\s+Casaque\s+.*?\b(\d{1,2})\s*fois\b', syn_sec):
-                press_scores[int(h_s)] = press_scores.get(int(h_s), 0) + (int(fois_s) * 4)
+            for m in re.finditer(r'\b(?P<h>\d{1,2})\s+Casaque\s+.*?\b(?P<pts>\d{1,3})\s*pts\b', syn_sec):
+                h_i = int(m.group('h'))
+                press_scores[h_i] = press_scores.get(h_i, 0) + (int(m.group('pts')) / 3)
+            for m in re.finditer(r'\b(?P<h>\d{1,2})\s+Casaque\s+.*?\b(?P<fois>\d{1,2})\s*fois\b', syn_sec):
+                h_i = int(m.group('h'))
+                press_scores[h_i] = press_scores.get(h_i, 0) + (int(m.group('fois')) * 4)
 
         fast_horses = []
         if "Les plus rapides sur le parcours" in raw_page_text:
@@ -133,13 +126,13 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
 
         partants_section, _, _ = raw_page_text.partition("PRONOSTIC")
         chunks = re.split(r'(?=\b\d{1,2}\s+Casaque\b)', partants_section)
-
+        
         elite_names = [
-            'RAFFIN', 'ABRIVARD', 'ROCHARD', 'NIVARD', 'GELORMINI', 'THOMAIN', 'PLOQUIN', 'MOTTIER',
-            'BAZIRE', 'LEVESQUE', 'GUYON', 'BARZALONA', 'SOUMILLON', 'PASQUIER', 'DEMURO', 'ORANI',
-            'GRANDIN', 'BESNIER', 'BACHELOT', 'PICCONE', 'CRASTUS', 'MENDIZABAL'
+            'RAFFIN', 'ABRIVARD', 'ROCHARD', 'NIVARD', 'GELORMINI', 'THOMAIN', 'PLOQUIN',
+            'MOTTIER', 'BAZIRE', 'LEVESQUE', 'GUYON', 'BARZALONA', 'SOUMILLON', 'PASQUIER',
+            'DEMURO', 'ORANI', 'GRANDIN', 'BESNIER', 'BACHELOT', 'PICCONE', 'CRASTUS', 'MENDIZABAL'
         ]
-
+        
         results = []
         for chunk in chunks:
             m_num = re.match(r'^(\d{1,2})\s+Casaque\b', chunk.strip())
@@ -147,12 +140,14 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                 continue
             h_num = int(m_num.group(1))
             chunk_upper = chunk.upper()
+            
             clean_chunk = re.sub(r'\d+\s*(?:m|kg|€)', '', chunk)
             nums = re.findall(r'\b\d+(?:[.,]\d+)?\b', clean_chunk)
             if len(nums) < 2:
                 continue
-            pmu_odd = float(nums[-2].replace(',', '.'))
-            geny_odd = float(nums[-1].replace(',', '.'))
+                
+            geny_odd = float(nums.pop().replace(',', '.'))
+            pmu_odd = float(nums.pop().replace(',', '.'))
             if not (1.1 <= pmu_odd <= 350.0):
                 continue
 
@@ -173,16 +168,11 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                 form_val = 0
                 for idx, res_char in enumerate(recent):
                     w = weights[idx]
-                    if res_char == '1':
-                        form_val += 10 * w
-                    elif res_char == '2':
-                        form_val += 7 * w
-                    elif res_char == '3':
-                        form_val += 5 * w
-                    elif res_char in ('4', '5'):
-                        form_val += 2 * w
-                    elif res_char in ('D', 'T') and idx == 0:
-                        form_val -= 5
+                    if res_char == '1': form_val += 10 * w
+                    elif res_char == '2': form_val += 7 * w
+                    elif res_char == '3': form_val += 5 * w
+                    elif res_char in ('4', '5'): form_val += 2 * w
+                    elif res_char in ('D', 'T') and idx == 0: form_val -= 5
                 score += max(0, form_val)
                 if form_val >= 14:
                     reasons.append("⚡ فورمة")
@@ -219,11 +209,10 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
             df = pd.DataFrame(results).sort_values(by='التقييم', ascending=False)
             st.success(f"✅ تم تحليل {len(df)} حصاناً بنجاح!")
             st.dataframe(df.head(7), use_container_width=True, hide_index=True)
-
+            
             top_list = df['الحصان'].tolist()
             st.subheader("🎯 الخلاصة المقترحة")
             if len(top_list) >= 2:
-                st.info(f"**الركيزة الأساسية (Base):** {top_list[0]} و {top_list[1]}")
-            if len(top_list) >= 5:
-            if len(top_list) >= 5:
-                st.write(f"**المكملات (Trio / Quinté):** {top_list} ، {top_list} ، {top_list}")
+                st.info(f"**الركيزة الأساسية (Base):** {top_list.pop(0)} و {top_list.pop(0)}")
+            if len(top_list) >= 3:
+                st.write(f"**المكملات (Trio / Quinté):** {top_list.pop(0)} ، {top_list.pop(0)} ، {top_list.pop(0)}")
