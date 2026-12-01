@@ -1,4 +1,4 @@
-import streamlit as st
+٨import streamlit as st
 import re
 import pandas as pd
 
@@ -225,3 +225,5 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
             if len(top_list) >= 2:
                 st.info(f"**الركيزة الأساسية (Base):** {top_list[0]} و {top_list[1]}")
             if len(top_list) >= 5:
+            if len(top_list) >= 5:
+                st.write(f"**المكملات (Trio / Quinté):** {top_list} ، {top_list} ، {top_list}")
