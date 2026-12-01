@@ -1,10 +1,97 @@
+import streamlit as st
+import re
+import pandas as pd
+
+st.set_page_config(page_title="محلل السباقات الشامل", page_icon="🏇", layout="centered")
+
+st.title("🏇 محلل السباقات الذكي (Geny + RAS + Boturfers)")
+st.write("ألصق نص السباق من **Geny** أو **RAS** أو **Boturfers** وسيتعرف عليه التطبيق تلقائياً:")
+
+raw_page_text = st.text_area("نص صفحة السباق:", height=160, placeholder="ألصق النص المنسوخ هنا...")
+
+if st.button("🚀 تحليل السباق الآن", use_container_width=True):
+    if not raw_page_text.strip():
+        st.warning("⚠️ المربع فارغ! ألصق نص صفحة السباق أولاً.")
+
+    # ==========================================================
+    # المسار الأول: بيانات Racing and Sports (RAS)
+    # ==========================================================
+    elif "Neurals" in raw_page_text or "TABHorse" in raw_page_text or "TABHORSE" in raw_page_text:
+        st.info("📡 تم التعرف على بيانات **Racing and Sports (Neurals)**")
+        
+        first_table, _, _ = raw_page_text.partition("Set Preference Scale")
+        pattern_ras = r'(?P<tab>\d{1,2})(?P<names>[A-Z\'\-\s]+?)(?P<wt>\d{2}\.\d)(?P<nr>\d+\.\d+)\$(?P<pr>\d+(?:\.\d+)?)(?P<bp>\d{1,2})\b'
+        
+        matches = list(re.finditer(pattern_ras, first_table))
+        ras_results = []
+        
+        if matches:
+            max_nr = max(float(m.group('nr')) for m in matches)
+            for m in matches:
+                tab_num = int(m.group('tab'))
+                raw_names = m.group('names').strip()
+                wt = float(m.group('wt'))
+                nr_score = float(m.group('nr'))
+                price = float(m.group('pr'))
+                bp = int(m.group('bp'))
+                
+                horse_name = raw_names[:16].strip()
+                score = 0.0
+                reasons = []
+                
+                nr_pts = (nr_score / max_nr) * 50
+                score += nr_pts
+                if nr_score == max_nr:
+                    reasons.append("🧠 أعلى تقييم NR")
+                elif nr_pts >= 35:
+                    reasons.append("⚡ NR قوي")
+                
+                if 1 <= bp <= 4:
+                    score += 12
+                    reasons.append(f"🚪 بوابة({bp})")
+                elif bp >= 10:
+                    score -= 4
+                
+                if wt <= 55.5:
+                    score += 8
+                    reasons.append(f"⚖️ وزن خفيف({wt})")
+                
+                if price <= 4.5:
+                    score += 10
+                    reasons.append("🔥 مرشح")
+                elif nr_pts >= 30 and price >= 8.0:
+                    score += 12
+                    reasons.append(f"💎 قيمة(${price})")
+                
+                ras_results.append({
+                    'رقم': f"#{tab_num}",
+                    'الحصان': horse_name,
+                    'البوابة': bp,
+                    'NR_مؤشر': nr_score,
+                    'السعر_PR': f"${price}",
+                    'التقييم': round(score, 1),
+                    'أسباب_القوة': " + ".join(reasons) if reasons else "-"
+                })
+                
+            df_ras = pd.DataFrame(ras_results).sort_values(by='التقييم', ascending=False)
+            st.success(f"✅ تم تحليل {len(df_ras)} خيول بنجاح من مؤشرات RAS!")
+            st.dataframe(df_ras, use_container_width=True, hide_index=True)
+            
+            top_ras = df_ras['رقم'].tolist()
+            st.subheader("🎯 الخلاصة المقترحة")
+            if len(top_ras) >= 2:
+                st.info(f"**الركيزة الأساسية (Base):** {top_ras.pop(0)} و {top_ras.pop(0)}")
+            if len(top_ras) >= 2:
+                st.write(f"**المكملات (Trio):** {top_ras.pop(0)} ، {top_ras.pop(0)}")
+        else:
+            st.error("❌ لم يتم العثور على الجدول الأول، تأكد من نسخ الصفحة من الأعلى إلى الأسفل.")
+
     # ==========================================================
     # المسار الثاني: بيانات Boturfers (مثالي لسباقات Trot و Galop)
     # ==========================================================
     elif "Boturfers" in raw_page_text or "CF Cheval" in raw_page_text or "Coeff. de forme" in raw_page_text:
         st.info("📡 تم التعرف على بيانات **Boturfers (تحليل الذكاء الاصطناعي والـ Heatmap)**")
         
-        # 1. استخراج ترشيح الذكاء الاصطناعي للموقع (مع تجاهل سطر النتيجة تماماً)
         ai_picks = []
         if "Pronostic vs Arrivée" in raw_page_text:
             _, _, p_sec = raw_page_text.partition("Pronostic vs Arrivée")
@@ -17,7 +104,6 @@
             p_sec, _, _ = p_sec.partition("Comparateur")
             ai_picks = [int(x) for x in re.findall(r'\b(\d{1,2})\b', p_sec)][:8]
 
-        # 2. قراءة جدول المشاركين من قسم Les partants حتى Lexique
         _, _, partants_sec = raw_page_text.partition("Les partants")
         table_text, _, _ = partants_sec.partition("Lexique")
         
@@ -106,3 +192,22 @@
                 st.write(f"**المكملات (Trio / Quinté):** #{ai_picks.pop(0)} ، #{ai_picks.pop(0)} ، #{ai_picks.pop(0)}")
         else:
             st.error("❌ لم يتم العثور على جدول المشاركين. تأكد من فتح تبويب (Partants) قبل النسخ.")
+
+    # ==========================================================
+    # المسار الثالث: بيانات Geny Courses
+    # ==========================================================
+    else:
+        st.info("📡 تم التعرف على بيانات **Geny Courses**")
+        press_scores = {}
+        if "Favoris" in raw_page_text:
+            _, _, fav_sec = raw_page_text.partition("Favoris")
+            fav_part, _, opp_part = fav_sec.partition("Opposants")
+            opp_part, _, _ = opp_part.partition("Outsiders")
+            for h in re.findall(r'\b(\d{1,2})\s+Casaque\b', fav_part):
+                press_scores[int(h)] = press_scores.get(int(h), 0) + 25
+            for h in re.findall(r'\b(\d{1,2})\s+Casaque\b', opp_part):
+                press_scores[int(h)] = press_scores.get(int(h), 0) + 15
+
+        if "Synthèse de la presse" in raw_page_text:
+            _, _, syn_sec = raw_page_text.partition("Synthèse de la presse")
+            syn_sec, _, _ = syn_sec.partition("COURSES DE RÉFÉRENCE")
