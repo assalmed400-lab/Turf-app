@@ -4,10 +4,10 @@ import pandas as pd
 
 st.set_page_config(page_title="محلل السباقات الشامل", page_icon="🏇", layout="centered")
 
-st.title("🏇 محلل السباقات الذكي (Geny + RAS + Boturfers)")
-st.write("ألصق نص السباق من **Geny** أو **RAS** أو **Boturfers** وسيتعرف عليه التطبيق تلقائياً:")
+st.title("🏇 محلل السباقات العالمي (جميع المواقع)")
+st.write("ألصق نص السباق من **أي موقع سباقات** (Geny, RAS, Boturfers, Equidia, PMU...) وسيتعرف عليه التطبيق:")
 
-raw_page_text = st.text_area("نص صفحة السباق:", height=160, placeholder="ألصق النص المنسوخ هنا...")
+raw_page_text = st.text_area("نص صفحة السباق:", height=160, placeholder="ألصق النص المنسوخ من أي موقع هنا...")
 
 if st.button("🚀 تحليل السباق الآن", use_container_width=True):
     if not raw_page_text.strip():
@@ -20,15 +20,18 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
         st.info("📡 تم التعرف على بيانات **Racing and Sports (Neurals)**")
         
         first_table, _, _ = raw_page_text.partition("Set Preference Scale")
-        pattern_ras = r'(?P<tab>\d{1,2})(?P<names>[A-Z\'\-\&\.\s]+?)(?P<wt>\d{2}\.\d)(?P<nr>\d+\.\d+)\$(?P<pr>\d+(?:\.\d+)?)(?P<bp>\d{1,2})\b'
+        clean_ras_table = re.sub(r'\s+', ' ', first_table)
+        pattern_ras = r'(?P<tab>\d{1,2})\s*(?P<names>[A-Z\'\-\&\.\s]+?)\s*(?P<wt>\d{2}\.\d)\s*(?P<nr>\d+\.\d+)\s*\$(?P<pr>\d+(?:\.\d+)?)\s*(?P<bp>\d{1,2})(?=\s*\d{1,2}[A-Z]|\s*\[|\s*$)'
         
-        matches = list(re.finditer(pattern_ras, first_table))
+        matches = list(re.finditer(pattern_ras, clean_ras_table))
         ras_results = []
         
         if matches:
             max_nr = max(float(m.group('nr')) for m in matches)
             for m in matches:
                 tab_num = int(m.group('tab'))
+                if not (1 <= tab_num <= 24):
+                    continue
                 raw_names = m.group('names').strip()
                 wt = float(m.group('wt'))
                 nr_score = float(m.group('nr'))
@@ -87,7 +90,7 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
             st.error("❌ لم يتم العثور على الجدول الأول، تأكد من نسخ الصفحة من الأعلى إلى الأسفل.")
 
     # ==========================================================
-    # المسار الثاني: بيانات Boturfers (مثالي لسباقات Trot و Galop)
+    # المسار الثاني: بيانات Boturfers
     # ==========================================================
     elif "Boturfers" in raw_page_text or "CF Cheval" in raw_page_text or "Coeff. de forme" in raw_page_text:
         st.info("📡 تم التعرف على بيانات **Boturfers (تحليل الذكاء الاصطناعي والـ Heatmap)**")
@@ -196,7 +199,7 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
     # ==========================================================
     # المسار الثالث: بيانات Geny Courses
     # ==========================================================
-    else:
+    elif "Casaque" in raw_page_text or "Genybet" in raw_page_text or "Synthèse de la presse" in raw_page_text:
         st.info("📡 تم التعرف على بيانات **Geny Courses**")
         press_scores = {}
         if "Favoris" in raw_page_text:
@@ -205,9 +208,3 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
             opp_part, _, _ = opp_part.partition("Outsiders")
             for h in re.findall(r'\b(\d{1,2})\s+Casaque\b', fav_part):
                 press_scores[int(h)] = press_scores.get(int(h), 0) + 25
-            for h in re.findall(r'\b(\d{1,2})\s+Casaque\b', opp_part):
-                press_scores[int(h)] = press_scores.get(int(h), 0) + 15
-
-        if "Synthèse de la presse" in raw_page_text:
-            _, _, syn_sec = raw_page_text.partition("Synthèse de la presse")
-            syn_sec, _, _ = syn_sec.partition("COURSES DE RÉFÉRENCE")
