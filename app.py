@@ -17,15 +17,15 @@ def get_sec_stats(digits, bp):
                     if len(cur) == n:
                         if i == len(s): out.append(list(cur))
                         return
-                    for ln in (2, 1, 3):
+                    for ln in (2, 1, 3, 4):
                         if i + ln <= len(s):
                             c = s[i:i+ln]
                             if (ln == 1 or c[0] != '0') and int(c) <= mx:
                                 cur.append(int(c)); bt(i+ln, cur); cur.pop()
-                                if len(out) >= 4: return
+                                if len(out) >= 5: return
                 bt(0, [])
                 return out
-            lo, ro = split_f(l_part, 6, 120), split_f(r_part, 4, 999)
+            lo, ro = split_f(l_part, 6, 150), split_f(r_part, 4, 9999)
             if lo and ro:
                 lo.sort(key=lambda x: (x[0] != 0, -x[3], -x[4]))
                 return lo[0][3], lo[0][4], lo[0][5], ro[0][0], ro[0][1]
@@ -33,7 +33,7 @@ def get_sec_stats(digits, bp):
 
 if st.button("🚀 تحليل السباق", use_container_width=True) and "$" in raw:
     is_jump = any(k in raw.upper() for k in ["HDLE", "STPL", "CHSE", "3800M", "3600M", "4000M"])
-    t1, _, t2 = raw.partition("Set Preference Scale")
+    t1, has_pref, t2 = raw.partition("Set Preference Scale")
     if "PRBP" in t1: _, _, t1 = t1.partition("PRBP")
     segs = t1.split('$')
     horses = []
@@ -62,7 +62,7 @@ if st.button("🚀 تحليل السباق", use_container_width=True) and "$" i
     for i, h in enumerate(horses):
         tb, nr_s, bp, pr, wt = int(h['tab']), h['nr'], int(h['bp']), float(h['pr']), float(h['wt'])
         ntb = str(int(horses[i+1]['tab'])) if i + 1 < len(horses) else ""
-        pat = rf'(?<!\d){tb}[A-Z\'\-\&\.]+?{re.escape(nr_s)}(?P<d>\d+?)(?={ntb}[A-Z])' if ntb else rf'(?<!\d){tb}[A-Z\'\-\&\.]+?{re.escape(nr_s)}(?P<d>\d{{10,24}})'
+        pat = rf'(?<!\d){tb}[A-Z\'\-\&\.]+?{re.escape(nr_s)}(?P<d>\d+?)(?={ntb}[A-Z])' if ntb else rf'(?<!\d){tb}[A-Z\'\-\&\.]+?{re.escape(nr_s)}(?P<d>\d{{10,26}})'
         ms = re.search(pat, c2)
         tim, jat, ajt, wet, crs = get_sec_stats(ms.group('d'), bp) if ms else (0, 0, 0, 0, 0)
         sc = (tim * 0.45) + (jat * 0.30) + (ajt * 0.25) + (wet * 0.3) + ((float(nr_s) / max_nr) * 18)
@@ -72,6 +72,10 @@ if st.button("🚀 تحليل السباق", use_container_width=True) and "$" i
         rows.append({'رقم': f"#{tb}", 'الحصان': h['nm'].strip()[:15], 'التقييم': round(sc, 1), 'TIM': tim, 'JAT': jat, 'AJT': ajt, 'السعر': f"${pr}"})
 
     if rows:
+        if any(r['TIM'] > 0 or r['JAT'] > 0 for r in rows):
+            st.success("✅ تم دمج مؤشرات الجدول الثاني (TIM / JAT / AJT) بنجاح!")
+        else:
+            st.error("⚠️ تنبيه: الجدول الثاني لم يصل في النص المنسوخ (حافظة الهاتف قصّت آخر الصفحة)!")
         df = pd.DataFrame(rows).sort_values(by='التقييم', ascending=False)
         st.dataframe(df, use_container_width=True, hide_index=True)
         top = df['رقم'].tolist()
