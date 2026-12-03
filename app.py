@@ -51,7 +51,7 @@ def parse_second_table_stats(digits_str, expected_bp):
     if best_split:
         l, r = best_split
         return {'tim': l[3], 'jat': l[4], 'ajt': l[5], 'wet': r[0], 'crs': r[1]}
-    return {'tim': 0, 'jat': 0, 'ajt': 0, 'wet': 0, 'crs': 0}
+    return None
 
 
 if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_width=True):
@@ -111,29 +111,39 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
                         pending['bp'] = int(m_last.group('bp'))
                         ras_results.append(pending)
 
+        # تنظيف الجدول الثاني من أي مسافات أو أسطر فارغة لربط الأرقام بدقة
         sec_stats = {}
-        if second_table and ras_results:
+        clean_sec = re.sub(r'\s+', '', second_table) if second_table else ""
+        if clean_sec and ras_results:
             for i, h in enumerate(ras_results):
                 tab_s = str(int(h['tab']))
                 nr_s = re.escape(h['nr'])
                 if i + 1 < len(ras_results):
                     next_tab_s = str(int(ras_results[i + 1]['tab']))
-                    pat = rf'(?<!\d){tab_s}[A-Z][A-Z\'\-\&\.\s]{{1,45}}?{nr_s}(?P<digits>\d+?)(?={next_tab_s}[A-Z])'
+                    pat = rf'(?<!\d){tab_s}[A-Z\'\-\&\.]+?{nr_s}(?P<digits>\d+?)(?={next_tab_s}[A-Z])'
                 else:
-                    pat = rf'(?<!\d){tab_s}[A-Z][A-Z\'\-\&\.\s]{{1,45}}?{nr_s}(?P<digits>\d{{10,24}})'
-                m_sec = re.search(pat, second_table)
+                    pat = rf'(?<!\d){tab_s}[A-Z\'\-\&\.]+?{nr_s}(?P<digits>\d{{10,24}})'
+                m_sec = re.search(pat, clean_sec)
                 if m_sec:
-                    sec_stats[int(h['tab'])] = parse_second_table_stats(
-                        m_sec.group('digits'), int(h['bp'])
-                    )
+                    parsed = parse_second_table_stats(m_sec.group('digits'), int(h['bp']))
+                    if parsed:
+                        sec_stats[int(h['tab'])] = parsed
+
+        has_sec_data = any((s['tim'] > 0 or s['jat'] > 0) for s in sec_stats.values())
 
         if ras_results:
+            if has_sec_data:
+                st.success(f"✅ تم دمج الجدول الثاني بنجاح لـ {len(sec_stats)} خيول!")
+            else:
+                st.warning("⚠️ لم يظهر الجدول الثاني في النص المنسوخ (ربما انقطع عند النسخ)، تم التفعيل التلقائي لمعادلة كسر الترتيب من الجدول الأول.")
+
             final_ras = []
             max_nr = max(float(h['nr']) for h in ras_results) or 1.0
+            min_nr = min(float(h['nr']) for h in ras_results) or 1.0
             max_tim = max((s['tim'] for s in sec_stats.values()), default=0) or 1
             max_jat = max((s['jat'] for s in sec_stats.values()), default=0) or 1
 
-            for h in ras_results:
+            for idx_pos, h in enumerate(ras_results):
                 tab_num = int(h['tab'])
                 if not (1 <= tab_num <= 24):
                     continue
@@ -150,45 +160,42 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
                 score = 0.0
                 reasons = []
 
-                if tim > 0:
-                    score += (tim / max_tim) * 35
-                    if tim >= 70:
-                        reasons.append(f"⚡سرعة({tim})")
-
-                if jat > 0:
-                    score += (jat / max_jat) * 24
-                    if jat >= 70:
-                        reasons.append(f"🏇فارس({jat})")
-
-                if ajt >= 15:
-                    score += min(8, ajt / 4)
-                    reasons.append(f"🤝مدرب({ajt})")
-
-                if wet >= 15:
-                    score += 5
-                    reasons.append(f"🌧️أرضية({wet})")
-                if crs >= 12:
-                    score += 4
-
-                score += (nr_score / max_nr) * 18
-
-                if not is_jump:
-                    if 1 <= bp <= 4:
-                        score += 6
+                if has_sec_data:
+                    # معادلة الجدول الثاني المدمجة (كسر الترتيب عبر السرعة والفارس والمدرب)
+                    if tim > 0:
+                        score += (tim / max_tim) * 36
+                        if tim >= 70:
+                            reasons.append(f"⚡سرعة({tim})")
+                    if jat > 0:
+                        score += (jat / max_jat) * 25
+                        if jat >= 70:
+                            reasons.append(f"🏇فارس({jat})")
+                    if ajt >= 15:
+                        score += min(9, ajt / 3.5)
+                        reasons.append(f"🤝مدرب({ajt})")
+                    if wet >= 15:
+                        score += 5
+                        reasons.append(f"🌧️أرضية({wet})")
+                    if crs >= 12:
+                        score += 4
+                    score += (nr_score / max_nr) * 16
+                    if price >= 8.0 and (tim >= 60 or jat >= 70):
+                        score += 14
+                        reasons.append(f"💎كاسر(${price})")
+                else:
+                    # معادلة كسر الترتيب الذكية من الجدول الأول (فجوة السعر والوزن وتقارب NR)
+                    nr_ratio = (nr_score - min_nr) / (max_nr - min_nr) if max_nr > min_nr else 0.5
+                    score += nr_ratio * 28
+                    if idx_pos >= 2 and price >= 7.0:
+                        score += 18
+                        reasons.append(f"💎قيمة(${price})")
+                    if not is_jump and 1 <= bp <= 4:
+                        score += 14
                         reasons.append(f"🚪بوابة({bp})")
-                    elif bp >= 11:
-                        score -= 3
 
-                if wt <= 66.0 and is_jump:
-                    score += 4
+                if (is_jump and wt <= 66.0) or (not is_jump and wt <= 56.0):
+                    score += 7
                     reasons.append(f"⚖️خفيف({wt})")
-                elif wt <= 56.0 and not is_jump:
-                    score += 5
-                    reasons.append(f"⚖️خفيف({wt})")
-
-                if price >= 8.0 and (tim >= 60 or jat >= 70):
-                    score += 12
-                    reasons.append(f"💎كاسر(${price})")
 
                 final_ras.append({
                     'رقم': f"#{tab_num}",
@@ -203,7 +210,6 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
                 })
 
             df_ras = pd.DataFrame(final_ras).sort_values(by='التقييم', ascending=False)
-            st.success(f"✅ تم تحليل {len(df_ras)} خيول ودمج الجدول الثاني بنجاح!")
             st.dataframe(df_ras, use_container_width=True, hide_index=True)
 
             top_ras = df_ras['رقم'].tolist()
@@ -213,4 +219,3 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
             if len(top_ras) >= 2:
                 st.write(f"**المكملات (Trio / Quarté):** {top_ras.pop(0)} ، {top_ras.pop(0)}")
         else:
-            st.error("❌ تعذر استخراج بيانات الخيول. تأكد من نسخ الصفحة كاملة.")
