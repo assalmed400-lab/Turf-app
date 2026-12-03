@@ -19,46 +19,72 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
     elif "Neurals" in raw_page_text or "TABHorse" in raw_page_text or "TABHORSE" in raw_page_text or "Set Preference Scale" in raw_page_text:
         st.info("📡 تم التعرف على بيانات **Racing and Sports (Neurals)**")
 
-        # أخذ الجزء الذي يسبق Set Preference Scale مباشرة دون اشتراط وجود ترويسة محددة
         first_table, _, _ = raw_page_text.partition("Set Preference Scale")
-        
-        # البحث عن كل سطر خيل يحتوي على: [الوزن 68.0] [مؤشر NR 322.8] $[السعر 2.9] [البوابة 3]
-        # واستخراج رقم الخيل واسمه من النص الذي يسبقه مباشرة
-        pattern_ras = r'(?P<tab>\d{1,2})(?P<names>[A-Z][A-Z\'\-\&\.\s]{4,60}?)(?P<wt>\d{2}\.\d)(?P<nr>\d{2,3}\.\d)\$(?P<pr>\d+\.\d)(?P<bp>\d{1,2})'
-        
-        # تنظيف النصوص الزائدة قبل رأس الجدول
         if "PRBP" in first_table:
             _, _, first_table = first_table.partition("PRBP")
-            
-        # فصل كل سطر ينتهي بسعر وبوابة عن رقم الخيل الذي يليه
-        cleaned_table = re.sub(r'(\$\d+\.\d)(\d{1,2})(?=\d{1,2}[A-Z])', r'\1\2\n', first_table)
-        # معالجة الحالة التي تكون فيها البوابة من رقمين ورقم الخيل التالي من رقم واحد أو رقمين
-        cleaned_table = re.sub(r'(\$\d+\.\d)(\d{2})(?=\d{1,2}[A-Z])', r'\1\2\n', cleaned_table)
 
-        matches = list(re.finditer(pattern_ras, cleaned_table))
-        
-        # خطة احتياطية مضمونة 100% إذا التصقت البوابة برقم الخيل التالي
-        if len(matches) < 3:
-            matches = list(re.finditer(r'(?P<tab>\d{1,2})(?P<names>[A-Z][A-Z\'\-\&\.\s]{4,60}?)(?P<wt>\d{2}\.\d)(?P<nr>\d{2,3}\.\d)\$(?P<pr>\d+\.\d)(?P<bp>\d)', first_table))
-
+        # تقطيع النص عند كل علامة دولار ($) لأنه الفاصل المؤكد الوحيد بين كل حصان والذي يليه
+        segments = first_table.split('$')
         ras_results = []
-        if matches:
-            max_nr = max(float(m.group('nr')) for m in matches)
-            for m in matches:
-                tab_num = int(m.group('tab'))
+
+        if len(segments) > 1:
+            # استخراج بيانات أول حصان من المقطع الأول
+            m_first = re.search(r'(?P<tab>\d{1,2})(?P<names>[A-Z][A-Z\'\-\&\.\s]{2,120}?)(?P<wt>\d{2}\.\d)(?P<nr>\d{1,3}\.\d)$', segments[0].strip())
+            pending_horse = m_first.groupdict() if m_first else None
+
+            for idx in range(1, len(segments)):
+                seg = segments[idx].strip()
+                if idx < len(segments) - 1:
+                    # المقطع الأوسط يبدأ بـ: [سعر الحصان السابق] + [أرقام البوابة ورقم الخيل التالي] + [أسماء الخيل التالي] + [وزن] + [NR]
+                    m_mid = re.match(r'^(?P<pr>\d+\.\d)(?P<nums>\d+?)(?P<next_names>[A-Z][A-Z\'\-\&\.\s]{2,120}?)(?P<next_wt>\d{2}\.\d)(?P<next_nr>\d{1,3}\.\d)$', seg)
+                    if m_mid and pending_horse:
+                        nums = m_mid.group('nums')
+                        bp_val, next_tab = 1, 1
+                        if len(nums) == 2:
+                            bp_val, next_tab = int(nums[0]), int(nums[1])
+                        elif len(nums) == 3:
+                            # إذا كان الرقم الأولين بوابة منطقية (<=20) والرقم الثالث رقم خيل، أو العكس
+                            if 1 <= int(nums[:2]) <= 20 and 1 <= int(nums[2]) <= 9:
+                                bp_val, next_tab = int(nums[:2]), int(nums[2])
+                            else:
+                                bp_val, next_tab = int(nums[0]), int(nums[1:])
+                        elif len(nums) >= 4:
+                            bp_val, next_tab = int(nums[:2]), int(nums[2:4])
+
+                        pending_horse['pr'] = m_mid.group('pr')
+                        pending_horse['bp'] = bp_val
+                        ras_results.append(pending_horse)
+
+                        pending_horse = {
+                            'tab': str(next_tab),
+                            'names': m_mid.group('next_names'),
+                            'wt': m_mid.group('next_wt'),
+                            'nr': m_mid.group('next_nr')
+                        }
+                else:
+                    # المقطع الأخير بعد آخر علامة $
+                    m_last = re.match(r'^(?P<pr>\d+\.\d)(?P<bp>\d{1,2})', seg)
+                    if m_last and pending_horse:
+                        pending_horse['pr'] = m_last.group('pr')
+                        pending_horse['bp'] = int(m_last.group('bp'))
+                        ras_results.append(pending_horse)
+
+        if ras_results:
+            final_ras = []
+            max_nr = max(float(h['nr']) for h in ras_results)
+            for h in ras_results:
+                tab_num = int(h['tab'])
                 if not (1 <= tab_num <= 24):
                     continue
-                raw_names = m.group('names').strip()
-                wt = float(m.group('wt'))
-                nr_score = float(m.group('nr'))
-                price = float(m.group('pr'))
-                bp = int(m.group('bp'))
+                horse_name = h['names'].strip()[:16].strip()
+                wt = float(h['wt'])
+                nr_score = float(h['nr'])
+                price = float(h['pr'])
+                bp = int(h['bp'])
 
-                horse_name = raw_names[:16].strip()
                 score = 0.0
                 reasons = []
 
-                # 1. مؤشر الشبكة العصبية NR (حتى 50 نقطة)
                 nr_pts = (nr_score / max_nr) * 50
                 score += nr_pts
                 if nr_score == max_nr:
@@ -66,19 +92,16 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                 elif nr_pts >= 35:
                     reasons.append("⚡ NR قوي")
 
-                # 2. أفضلية البوابة الداخلية (BP 1-4)
                 if 1 <= bp <= 4:
                     score += 12
                     reasons.append(f"🚪 بوابة({bp})")
                 elif bp >= 10:
                     score -= 4
 
-                # 3. ميزة الوزن الخفيف
                 if wt <= 55.5:
                     score += 8
                     reasons.append(f"⚖️ وزن خفيف({wt})")
 
-                # 4. القيمة مقارنة بالسعر المتوقع (PR)
                 if price <= 4.5:
                     score += 10
                     reasons.append("🔥 مرشح")
@@ -86,7 +109,7 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                     score += 12
                     reasons.append(f"💎 قيمة(${price})")
 
-                ras_results.append({
+                final_ras.append({
                     'رقم': f"#{tab_num}",
                     'الحصان': horse_name,
                     'البوابة': bp,
@@ -96,7 +119,7 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                     'أسباب_القوة': " + ".join(reasons) if reasons else "-"
                 })
 
-            df_ras = pd.DataFrame(ras_results).sort_values(by='التقييم', ascending=False)
+            df_ras = pd.DataFrame(final_ras).sort_values(by='التقييم', ascending=False)
             st.success(f"✅ تم تحليل {len(df_ras)} خيول بنجاح من مؤشرات RAS!")
             st.dataframe(df_ras, use_container_width=True, hide_index=True)
 
@@ -188,30 +211,3 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                 recent = re.findall(r'[0-9DT]', musique)[:3]
                 weights = [1.5, 1.0, 0.7]
                 form_val = 0
-                for idx, res_char in enumerate(recent):
-                    w = weights[idx]
-                    if res_char == '1': form_val += 10 * w
-                    elif res_char == '2': form_val += 7 * w
-                    elif res_char == '3': form_val += 5 * w
-                    elif res_char in ('4', '5'): form_val += 2 * w
-                    elif res_char in ('D', 'T') and idx == 0: form_val -= 5
-                score += max(0, form_val)
-                if form_val >= 14:
-                    reasons.append("⚡ فورمة")
-
-            if geny_odd > 1.0 and pmu_odd > 1.0:
-                if geny_odd <= pmu_odd * 0.65 and geny_odd <= 16.0:
-                    score += 12
-                    reasons.append(f"📉 هبوط({geny_odd})")
-                elif pmu_odd <= 7.0:
-                    score += 10
-                    reasons.append("🔥 مرشح")
-
-            if h_num in fast_horses:
-                score += 10
-                reasons.append("⏱️ سريع")
-            if h_num in last_minute_horses:
-                score += 12
-                reasons.append("🚨 لحظة أخيرة")
-            if any(elite in chunk_upper for elite in elite_names):
-                score += 8
