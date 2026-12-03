@@ -20,7 +20,7 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
         st.info("📡 تم التعرف على بيانات **Racing and Sports (Neurals)**")
         
         first_table, _, _ = raw_page_text.partition("Set Preference Scale")
-        pattern_ras = r'(?P<tab>\d{1,2})(?P<names>[A-Z\'\-\s]+?)(?P<wt>\d{2}\.\d)(?P<nr>\d+\.\d+)\$(?P<pr>\d+(?:\.\d+)?)(?P<bp>\d{1,2})\b'
+        pattern_ras = r'(?P<tab>\d{1,2})(?P<names>[A-Z\'\-\&\.\s]+?)(?P<wt>\d{2}\.\d)(?P<nr>\d+\.\d+)\$(?P<pr>\d+(?:\.\d+)?)(?P<bp>\d{1,2})\b'
         
         matches = list(re.finditer(pattern_ras, first_table))
         ras_results = []
