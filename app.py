@@ -13,7 +13,7 @@ def parse_second_table_stats(digits_str, expected_bp):
     bp_str = str(expected_bp)
     best_split = None
 
-    def split_n_fields(s, n):
+    def split_n_fields(s, n, max_val):
         res = []
         def backtrack(idx, current):
             if len(current) == n:
@@ -30,19 +30,19 @@ def parse_second_table_stats(digits_str, expected_bp):
                     if length > 1 and chunk.startswith('0'):
                         continue
                     val = int(chunk)
-                    if val <= 150:
+                    if val <= max_val:
                         current.append(val)
                         backtrack(idx + length, current)
                         current.pop()
-                        if len(res) >= 5:
+                        if len(res) >= 8:
                             return
         backtrack(0, [])
         return res
 
     for pos in range(4, len(digits_str) - 3):
         if digits_str[pos:pos + len(bp_str)] == bp_str:
-            left_opts = split_n_fields(digits_str[:pos], 6)
-            right_opts = split_n_fields(digits_str[pos + len(bp_str):], 4)
+            left_opts = split_n_fields(digits_str[:pos], 6, 120)
+            right_opts = split_n_fields(digits_str[pos + len(bp_str):], 4, 999)
             if left_opts and right_opts:
                 left_opts.sort(key=lambda x: (x[0] != 0, -x[3], -x[4]))
                 best_split = (left_opts[0], right_opts[0])
@@ -60,6 +60,7 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
     elif "$" not in raw_page_text:
         st.error("❌ لم يتم العثور على الأسعار ($). افتح تبويب Neurals قبل النسخ.")
     else:
+        is_jump = any(k in raw_page_text.upper() for k in ["HDLE", "STPL", "CHSE", "HURDLE", "CHASE", "3800M", "3600M", "4000M"])
         first_table, _, second_table = raw_page_text.partition("Set Preference Scale")
         if "PRBP" in first_table:
             _, _, first_table = first_table.partition("PRBP")
@@ -111,11 +112,15 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
                         ras_results.append(pending)
 
         sec_stats = {}
-        if second_table:
-            for h in ras_results:
+        if second_table and ras_results:
+            for i, h in enumerate(ras_results):
                 tab_s = str(int(h['tab']))
                 nr_s = re.escape(h['nr'])
-                pat = rf'(?<!\d){tab_s}[A-Z][A-Z\'\-\&\.\s]{{1,45}}?{nr_s}(?P<digits>\d{{10,24}})'
+                if i + 1 < len(ras_results):
+                    next_tab_s = str(int(ras_results[i + 1]['tab']))
+                    pat = rf'(?<!\d){tab_s}[A-Z][A-Z\'\-\&\.\s]{{1,45}}?{nr_s}(?P<digits>\d+?)(?={next_tab_s}[A-Z])'
+                else:
+                    pat = rf'(?<!\d){tab_s}[A-Z][A-Z\'\-\&\.\s]{{1,45}}?{nr_s}(?P<digits>\d{{10,24}})'
                 m_sec = re.search(pat, second_table)
                 if m_sec:
                     sec_stats[int(h['tab'])] = parse_second_table_stats(
@@ -151,7 +156,7 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
                         reasons.append(f"⚡سرعة({tim})")
 
                 if jat > 0:
-                    score += (jat / max_jat) * 22
+                    score += (jat / max_jat) * 24
                     if jat >= 70:
                         reasons.append(f"🏇فارس({jat})")
 
@@ -165,15 +170,19 @@ if st.button("🚀 تحليل وكسر ترتيب الموقع", use_container_w
                 if crs >= 12:
                     score += 4
 
-                score += (nr_score / max_nr) * 20
+                score += (nr_score / max_nr) * 18
 
-                if 1 <= bp <= 4:
-                    score += 6
-                    reasons.append(f"🚪بوابة({bp})")
-                elif bp >= 11:
-                    score -= 3
+                if not is_jump:
+                    if 1 <= bp <= 4:
+                        score += 6
+                        reasons.append(f"🚪بوابة({bp})")
+                    elif bp >= 11:
+                        score -= 3
 
-                if wt <= 56.0:
+                if wt <= 66.0 and is_jump:
+                    score += 4
+                    reasons.append(f"⚖️خفيف({wt})")
+                elif wt <= 56.0 and not is_jump:
                     score += 5
                     reasons.append(f"⚖️خفيف({wt})")
 
