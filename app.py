@@ -218,3 +218,5 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
             if len(top_list) >= 2:
                 st.info(f"**الركيزة الأساسية (Base):** {top_list.pop(0)} و {top_list.pop(0)}")
             if len(top_list) >= 3:
+                                st.write(f"**المكملات (Trio / Quinté):** {top_list.pop(0)} ، {top_list.pop(0)} ، {top_list.pop(0)}")
+
