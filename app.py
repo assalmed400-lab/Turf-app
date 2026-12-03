@@ -19,26 +19,70 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
     elif "Neurals" in raw_page_text or "TABHorse" in raw_page_text or "TABHORSE" in raw_page_text:
         st.info("📡 تم التعرف على بيانات **Racing and Sports (Neurals)**")
 
-        _, _, after_header = raw_page_text.partition("BP")
+        # عزل الجدول الأول بدقة بين رأس الجدول و Set Preference Scale
+        _, _, after_header = raw_page_text.partition("TABHorseJockeyTrainerWTNRHCPPRBP")
+        if not after_header:
+            _, _, after_header = raw_page_text.partition("WTNRHCPPRBP")
         first_table, _, _ = after_header.partition("Set Preference Scale")
-        pattern_ras = r'(?P<tab>\d{1,2})\s*(?P<names>[A-Z\'\-\&\.\s]+?)\s*(?P<wt>\d{2}\.\d)\s*(?P<nr>\d+\.\d+)\s*\$(?P<pr>\d+(?:\.\d+)?)\s*(?P<bp>\d{1,2})'
 
-        matches = list(re.finditer(pattern_ras, first_table))
+        # تقسيم النص عند كل علامة دولار ($) لأن كل حصان له سعر واحد فقط
+        parts = first_table.split('$')
         ras_results = []
 
-        if matches:
-            max_nr = max(float(m.group('nr')) for m in matches)
-            for m in matches:
-                tab_num = int(m.group('tab'))
-                if not (1 <= tab_num <= 24):
-                    continue
-                raw_names = m.group('names').strip()
-                wt = float(m.group('wt'))
-                nr_score = float(m.group('nr'))
-                price = float(m.group('pr'))
-                bp = int(m.group('bp'))
+        if len(parts) > 1:
+            # استخراج بيانات أول حصان من الجزء الأول قبل أول $
+            first_match = re.search(r'(?P<tab>\d{1,2})(?P<names>[A-Z\'\-\&\.\s]+?)(?P<wt>\d{2}\.\d)(?P<nr>\d+\.\d+)$', parts[0].strip())
+            current_horse = first_match.groupdict() if first_match else None
 
-                horse_name = raw_names[:16].strip()
+            for idx in range(1, len(parts)):
+                part = parts[idx].strip()
+                if idx < len(parts) - 1:
+                    # هذا الجزء يحتوي على: [سعر الحصان الحالي] + [بوابة الحالي] + [رقم الحصان التالي] + [اسم التالي] + [وزن التالي] + [NR التالي]
+                    m_mid = re.match(r'^(?P<pr>\d+\.\d)(?P<bp_and_next>\d+?)(?P<next_names>[A-Z\'\-\&\.\s]+?)(?P<next_wt>\d{2}\.\d)(?P<next_nr>\d+\.\d+)$', part)
+                    if m_mid and current_horse:
+                        bp_next = m_mid.group('bp_and_next')
+                        # فصل البوابة (1-20) عن رقم الخيل التالي (1-24)
+                        bp_val, next_tab = 1, 1
+                        if len(bp_next) == 2:
+                            bp_val, next_tab = int(bp_next[0]), int(bp_next[1])
+                        elif len(bp_next) == 3:
+                            # تجربة فصل رقمين للبوابة ورقم للخيل، أو رقم للبوابة ورقمين للخيل
+                            if 1 <= int(bp_next[:2]) <= 20 and 1 <= int(bp_next[2]) <= 24:
+                                bp_val, next_tab = int(bp_next[:2]), int(bp_next[2])
+                            else:
+                                bp_val, next_tab = int(bp_next[0]), int(bp_next[1:])
+                        elif len(bp_next) == 4:
+                            bp_val, next_tab = int(bp_next[:2]), int(bp_next[2:])
+
+                        current_horse['pr'] = m_mid.group('pr')
+                        current_horse['bp'] = bp_val
+                        ras_results.append(current_horse)
+
+                        current_horse = {
+                            'tab': str(next_tab),
+                            'names': m_mid.group('next_names'),
+                            'wt': m_mid.group('next_wt'),
+                            'nr': m_mid.group('next_nr')
+                        }
+                else:
+                    # الجزء الأخير بعد آخر علامة $ يحتوي على سعر وبوابة آخر حصان مصنف
+                    m_last = re.match(r'^(?P<pr>\d+\.\d)(?P<bp>\d{1,2})', part)
+                    if m_last and current_horse:
+                        current_horse['pr'] = m_last.group('pr')
+                        current_horse['bp'] = int(m_last.group('bp'))
+                        ras_results.append(current_horse)
+
+        if ras_results:
+            final_ras = []
+            max_nr = max(float(h['nr']) for h in ras_results)
+            for h in ras_results:
+                tab_num = int(h['tab'])
+                horse_name = h['names'].strip()[:16].strip()
+                wt = float(h['wt'])
+                nr_score = float(h['nr'])
+                price = float(h['pr'])
+                bp = int(h['bp'])
+
                 score = 0.0
                 reasons = []
 
@@ -66,7 +110,7 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                     score += 12
                     reasons.append(f"💎 قيمة(${price})")
 
-                ras_results.append({
+                final_ras.append({
                     'رقم': f"#{tab_num}",
                     'الحصان': horse_name,
                     'البوابة': bp,
@@ -76,7 +120,7 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
                     'أسباب_القوة': " + ".join(reasons) if reasons else "-"
                 })
 
-            df_ras = pd.DataFrame(ras_results).sort_values(by='التقييم', ascending=False)
+            df_ras = pd.DataFrame(final_ras).sort_values(by='التقييم', ascending=False)
             st.success(f"✅ تم تحليل {len(df_ras)} خيول بنجاح من مؤشرات RAS!")
             st.dataframe(df_ras, use_container_width=True, hide_index=True)
 
@@ -166,55 +210,3 @@ if st.button("🚀 تحليل السباق الآن", use_container_width=True):
             if m_musique:
                 musique = re.sub(r'\(\d+\)', '', m_musique.group(1))
                 recent = re.findall(r'[0-9DT]', musique)[:3]
-                weights = [1.5, 1.0, 0.7]
-                form_val = 0
-                for idx, res_char in enumerate(recent):
-                    w = weights[idx]
-                    if res_char == '1': form_val += 10 * w
-                    elif res_char == '2': form_val += 7 * w
-                    elif res_char == '3': form_val += 5 * w
-                    elif res_char in ('4', '5'): form_val += 2 * w
-                    elif res_char in ('D', 'T') and idx == 0: form_val -= 5
-                score += max(0, form_val)
-                if form_val >= 14:
-                    reasons.append("⚡ فورمة")
-
-            if geny_odd > 1.0 and pmu_odd > 1.0:
-                if geny_odd <= pmu_odd * 0.65 and geny_odd <= 16.0:
-                    score += 12
-                    reasons.append(f"📉 هبوط({geny_odd})")
-                elif pmu_odd <= 7.0:
-                    score += 10
-                    reasons.append("🔥 مرشح")
-
-            if h_num in fast_horses:
-                score += 10
-                reasons.append("⏱️ سريع")
-            if h_num in last_minute_horses:
-                score += 12
-                reasons.append("🚨 لحظة أخيرة")
-            if any(elite in chunk_upper for elite in elite_names):
-                score += 8
-                reasons.append("🏆 نخبة")
-
-            results.append({
-                'الحصان': f"#{h_num}",
-                'PMU': pmu_odd,
-                'Genybet': geny_odd,
-                'التقييم': round(score, 1),
-                'أسباب_القوة': " + ".join(reasons) if reasons else "-"
-            })
-
-        if len(results) < 3:
-            st.error("❌ تأكد من نسخ الصفحة كاملة من الأعلى إلى الأسفل.")
-        else:
-            df = pd.DataFrame(results).sort_values(by='التقييم', ascending=False)
-            st.success(f"✅ تم تحليل {len(df)} حصاناً بنجاح!")
-            st.dataframe(df.head(7), use_container_width=True, hide_index=True)
-
-            top_list = df['الحصان'].tolist()
-            st.subheader("🎯 الخلاصة المقترحة")
-            if len(top_list) >= 2:
-                st.info(f"**الركيزة الأساسية (Base):** {top_list.pop(0)} و {top_list.pop(0)}")
-            if len(top_list) >= 3:
-                st.write(f"**المكملات (Trio / Quinté):** {top_list.pop(0)} ، {top_list.pop(0)} ، {top_list.pop(0)}")
