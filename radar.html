@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Paradox Hunter v3.3</title>
+<title>Paradox Hunter v3.4</title>
 <style>
   body { background:#0d1117; color:#e6edf3; font-family:sans-serif; margin:0; padding:10px; }
   h2 { color:#fbbf24; text-align:center; margin:5px 0 10px; font-size:18px; }
@@ -22,9 +22,9 @@
 </style>
 </head>
 <body>
-<h2>🎯 PARADOX HUNTER v3.3</h2>
+<h2>🎯 PARADOX HUNTER v3.4</h2>
 <div class="box">
-  <textarea id="rawTxt" placeholder="الصق نص Geny (وضع الهاتف أو سطح المكتب)..."></textarea>
+  <textarea id="rawTxt" placeholder="الصق نص Geny (Trot / Plat / Obstacle)..."></textarea>
   <div class="btns">
     <button class="b-paste" onclick="pasteTxt()">📋 لصق</button>
     <button class="b-run" onclick="hunt()">⚡ كشف التناقضات</button>
@@ -40,6 +40,7 @@ async function pasteTxt() {
 function clearAll() { document.getElementById('rawTxt').value = ''; document.getElementById('res').innerHTML = ''; }
 function parseGeny(txt) {
   const map = {};
+  const isTrot = /attel|mont[ée]|trot|autostart|\bD4\b|\bDA\b|\bDP\b/i.test(txt);
   const lines = txt.split(/\n+/).map(l => l.trim()).filter(Boolean);
   for (let i = 0; i < lines.length; i++) {
     let num = 0, nom = "", extra = "";
@@ -53,13 +54,14 @@ function parseGeny(txt) {
     if (num >= 1 && num <= 24 && !map[num] && !/^(PMU|GENY|COURSE|PRIX|TOTAL|REUNION|COTE|CASAQUE)/i.test(nom)) {
       const chunk = extra + " " + lines.slice(i, i + 12).join(" ");
       if (/NON PARTANT|\bNP\b/i.test(chunk)) continue;
-      const cordeM = chunk.match(/\((\d{1,2})\)/);
-      const poidsM = chunk.match(/(?:Poids\s*:?\s*|\b)([4-7]\d(?:[.,]5)?)(?:\s*kg|\b)/i);
-      const musM = chunk.match(/\b([0-9DaApPtTrR]{3,14})\b/);
-      const cleanC = chunk.replace(/\([0-9]+\)/g, "").replace(/\b[4-7]\d(?:[.,]5)?\s*kg/gi, "");
+      const cordeM = isTrot ? null : chunk.match(/\((\d{1,2})\)/);
+      const poidsM = isTrot ? null : chunk.match(/(?:Poids\s*:?\s*|\b)([4-7]\d(?:[.,]5)?)\s*kg/i);
+      const cleanDist = chunk.replace(/\b(1[6-9]\d\d|[2-4]\d\d\d)\b/g, "");
+      const musM = cleanDist.match(/\b([0-9DaApPtTrR]{3,14})\b/);
+      const cleanC = cleanDist.replace(/\([0-9]+\)/g, "").replace(/\b[4-7]\d(?:[.,]5)?\s*kg/gi, "");
       const cotes = [...cleanC.matchAll(/\b(\d{1,3}[.,]\d)\b/g)].map(x => parseFloat(x[1].replace(",", "."))).filter(v => v >= 1.1 && v <= 99);
       map[num] = {
-        num, nom: nom.trim().toUpperCase(),
+        num, nom: nom.trim().toUpperCase(), isTrot,
         corde: cordeM ? parseInt(cordeM[1]) : 0,
         poids: poidsM ? parseFloat(poidsM[1].replace(',', '.')) : 0,
         refCote: cotes[cotes.length - 2] || cotes[0] || 99,
@@ -78,7 +80,7 @@ function hunt() {
   const res = document.getElementById('res');
   const runners = parseGeny(txt);
   if (!runners.length) { res.innerHTML = '<div class="card red">⚠️ لم يتم العثور على خيول!</div>'; return; }
-  const disc = /haies|steeple|cross|obstacle/i.test(txt) ? 'OBSTACLE' : (runners.some(r => r.poids > 40) ? 'PLAT' : 'TROT');
+  const disc = /haies|steeple|cross|obstacle/i.test(txt) ? 'OBSTACLE' : (runners[0].isTrot ? 'TROT' : 'PLAT');
   const validW = runners.filter(r => r.poids > 40).map(r => r.poids);
   const avgW = validW.length ? validW.reduce((a, b) => a + b, 0) / validW.length : 57.5;
   runners.forEach(r => {
@@ -95,10 +97,10 @@ function hunt() {
       if (r.corde >= 1 && r.corde <= 5) { sc += 14; tags.push(`🚪 بوابة ${r.corde}`); }
       if (r.liveCote <= 4.5 && r.poids >= avgW + 1.5) { sc -= 28; tags.push('💣 فخ وزن ثقيل'); }
     } else if (disc === 'TROT') {
-      if (r.firstD4) { sc += 35; tags.push('🔥 1ERE-D4'); }
-      else if (r.d4) { sc += 18; tags.push('👟 D4'); }
-      else if (r.partFer) { sc += 10; tags.push('👟 PART'); }
-      if (badLast && (r.d4 || drop >= 0.8)) { sc += 22; tags.push('🎭 تمويه'); }
+      if (r.firstD4) { sc += 36; tags.push('🔥 1ERE-D4'); }
+      else if (r.d4) { sc += 20; tags.push('👟 D4'); }
+      else if (r.partFer) { sc += 12; tags.push('👟 PART'); }
+      if (badLast && (r.d4 || r.partFer || drop >= 0.8)) { sc += 22; tags.push('🎭 تمويه'); }
       if (r.liveCote <= 4.5 && !r.d4 && !r.partFer) { sc -= 25; tags.push('💣 فخ بحذائه'); }
     } else {
       if (r.poids > 0 && r.poids <= avgW - 1.5) { sc += 22; tags.push(`🪶 ${r.poids}kg`); }
@@ -112,7 +114,8 @@ function hunt() {
   html += top.length >= 2 ? `<span style="color:#34d399;font-size:15px">🎯 Couplé Placé: <b>${top[0].num} - ${top[1].num}</b>${top[2] ? ` | <b>${top[0].num} - ${top[2].num}</b>` : ''}</span></div>` : `<span style="color:#f87171">🛑 قرار الروبوت: تجنب السباق</span></div>`;
   runners.forEach(r => {
     const cls = r.score < 0 ? 'red' : (r.score >= 25 ? 'green' : (r.score > 0 ? 'gold' : ''));
-    html += `<div class="card ${cls}"><b>#${r.num} ${r.nom}</b> (${r.refCote} → ${r.liveCote}) — نقاط: <b>${r.score}</b><br><span class="tag" style="color:#94a3b8">${r.poids?r.poids+"kg ":""}${r.corde?"بوابة:"+r.corde+" ":""}${r.mus}</span> ${r.tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>`;
+    const info = disc === 'TROT' ? `${r.firstD4?'1ERE-D4':(r.d4?'D4':(r.partFer?'PART':'FERRÉ'))} ${r.mus}` : `${r.poids?r.poids+"kg ":""}${r.corde?"بوابة:"+r.corde+" ":""}${r.mus}`;
+    html += `<div class="card ${cls}"><b>#${r.num} ${r.nom}</b> (${r.refCote} → ${r.liveCote}) — نقاط: <b>${r.score}</b><br><span class="tag" style="color:#94a3b8">${info}</span> ${r.tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>`;
   });
   res.innerHTML = html;
 }
