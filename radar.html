@@ -3,194 +3,160 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Master Syndicate v5.0</title>
+<title>MASTER SYNDICATE v5.1</title>
 <style>
-  body { background:#0d1117; color:#e6edf3; font-family:sans-serif; margin:0; padding:10px; }
-  h2 { color:#fbbf24; text-align:center; margin:4px 0 8px; font-size:17px; }
-  .panel { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:10px; margin-bottom:8px; }
-  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:6px; text-align:center; margin-bottom:8px; }
-  .stat-box { background:#0d1117; padding:6px; border-radius:6px; border:1px solid #21262d; }
-  .stat-val { font-size:15px; font-weight:bold; color:#38bdf8; }
-  .stat-lbl { font-size:10px; color:#8b949e; }
-  .bet-box { background:#1c1910; border:1px solid #fbbf24; border-radius:6px; padding:8px; text-align:center; margin-bottom:8px; }
-  textarea { width:100%; height:60px; background:#0d1117; color:#58a6ff; border:1px solid #30363d; border-radius:6px; padding:6px; box-sizing:border-box; font-size:12px; }
-  .btns { display:flex; gap:6px; margin-top:6px; }
-  button { flex:1; padding:10px; border:none; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; }
-  .b-win { background:#10b981; color:#000; }
-  .b-loss { background:#f87171; color:#000; }
-  .b-rst { background:#30363d; color:#fff; flex:0.4; }
-  .b-paste { background:#f59e0b; color:#000; }
-  .b-run { background:#38bdf8; color:#000; }
-  .b-clr { background:#da3633; color:#fff; flex:0.35; }
-  .decision { padding:10px; border-radius:8px; text-align:center; font-size:15px; font-weight:bold; margin-bottom:8px; border:2px solid; }
-  .play { background:#0f241c; border-color:#34d399; color:#34d399; }
-  .stop { background:#261212; border-color:#f87171; color:#f87171; }
-  .card { background:#161b22; border-right:4px solid #38bdf8; padding:8px; margin-top:6px; border-radius:6px; font-size:12px; }
-  .gold { border-color:#fbbf24; background:#1c1910; }
-  .green { border-color:#34d399; background:#0f241c; }
-  .red { border-color:#f87171; background:#261212; }
-  .tag { display:inline-block; padding:2px 5px; border-radius:4px; font-size:10px; font-weight:bold; margin:2px; background:#30363d; }
+body{background:#0b0f19;color:#f1f5f9;font-family:sans-serif;margin:0;padding:12px}
+.box{background:#151c2c;border:1px solid #2a354d;border-radius:12px;padding:12px;margin-bottom:12px}
+h1{font-size:18px;text-align:center;color:#fbbf24;margin:0 0 12px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.stat{background:#1e293b;padding:8px;border-radius:8px}
+.val{font-size:16px;font-weight:bold;color:#38bdf8}
+.lbl{font-size:11px;color:#94a3b8;margin-top:4px}
+.bet-card{background:#291d0e;border:1px solid #f59e0b;border-radius:10px;padding:10px;text-align:center;margin:10px 0}
+.bet-amt{font-size:24px;font-weight:bold;color:#fff;margin-top:4px}
+.btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+button{border:none;border-radius:8px;padding:12px 6px;font-weight:bold;font-size:14px;cursor:pointer}
+.btn-win{background:#10b981;color:#052e16}
+.btn-loss{background:#f87171;color:#450a0a}
+.btn-rst{background:#64748b;color:#fff}
+.btn-paste{background:#f59e0b;color:#1e1b08}
+.btn-scan{background:#38bdf8;color:#082f49}
+.btn-clr{background:#ef4444;color:#fff}
+textarea{width:100%;height:95px;background:#090d16;color:#38bdf8;border:1px solid #334155;border-radius:8px;padding:8px;box-sizing:border-box;font-size:12px;direction:ltr}
+.res-card{background:#1e293b;border-right:4px solid #fbbf24;padding:10px;border-radius:8px;margin-top:10px}
+.badge{display:inline-block;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;margin:2px}
+.b-gold{background:#fbbf24;color:#000}
+.b-green{background:#10b981;color:#000}
+.b-red{background:#ef4444;color:#fff}
 </style>
 </head>
 <body>
-<h2>👑 MASTER SYNDICATE v5.0 | غرفة القيادة</h2>
-<div class="panel">
-  <div class="stats">
-    <div class="stat-box"><div class="stat-val" id="bankVal">3000 DH</div><div class="stat-lbl">رأس المال المتاح</div></div>
-    <div class="stat-box"><div class="stat-val" id="profitVal" style="color:#34d399">0 DH</div><div class="stat-lbl">الربح الصافي (الهدف 450)</div></div>
-    <div class="stat-box"><div class="stat-val" id="stepVal" style="color:#fbbf24">1 / 8</div><div class="stat-lbl">مرحلة النفس الطويل</div></div>
+<h1>👑 MASTER SYNDICATE v5.1 | غرفة القيادة</h1>
+<div class="box">
+  <div class="grid">
+    <div class="stat"><div class="val" id="st-cap">DH 3000</div><div class="lbl">رأس المال المتاح</div></div>
+    <div class="stat"><div class="val" id="st-prof">DH 0</div><div class="lbl">الربح الصافي (الهدف 450)</div></div>
+    <div class="stat"><div class="val" id="st-stg">8 / 1</div><div class="lbl">مرحلة النفس الطويل</div></div>
   </div>
-  <div class="bet-box">
-    <span style="font-size:12px;color:#fbbf24">💰 الرهان المعتمد لهذا السباق (Couplé Placé):</span><br>
-    <b id="nextBet" style="font-size:22px;color:#fff">12 DH</b>
-    <span id="recovTxt" style="display:block;font-size:11px;color:#94a3b8"></span>
+  <div class="bet-card">
+    <div style="font-size:12px;color:#fbbf24">🔥 الرهان المعتمد لهذا السباق (Couplé Placé):</div>
+    <div class="bet-amt" id="st-bet">DH 12</div>
   </div>
   <div class="btns">
-    <button class="b-win" onclick="recordWin()">✅ ربح السباق</button>
-    <button class="b-loss" onclick="recordLoss()">❌ لم يصِب</button>
-    <button class="b-rst" onclick="resetDay()">تصفير</button>
+    <button class="btn-win" onclick="recordResult(true)">✅ ربح السباق</button>
+    <button class="btn-loss" onclick="recordResult(false)">❌ لم يصب</button>
+    <button class="btn-rst" onclick="resetBank()">تصفير</button>
   </div>
 </div>
-<div class="panel">
-  <textarea id="rawTxt" placeholder="الصق بيانات Geny (Partants أو Rapports probables)..."></textarea>
-  <div class="btns">
-    <button class="b-paste" onclick="pasteTxt()">📋 لصق</button>
-    <button class="b-run" onclick="hunt()">⚡ كشف السر</button>
-    <button class="b-clr" onclick="clearTxt()">مسح</button>
+<div class="box">
+  <textarea id="raw" placeholder="ألصق هنا بيانات سباق Geny..."></textarea>
+  <div class="btns" style="margin-top:8px">
+    <button class="btn-paste" onclick="pasteTxt()">📋 لصق</button>
+    <button class="btn-scan" onclick="analyzeRace()">⚡ كشف السر</button>
+    <button class="btn-clr" onclick="clearAll()">مسح</button>
   </div>
 </div>
-<div id="res"></div>
+<div id="output"></div>
 <script>
-const STEPS =;
-let st = JSON.parse(localStorage.getItem('syndicate_v5')) || { bank: 3000, profit: 0, step: 0, lostChain: 0 };
-function saveSt() { localStorage.setItem('syndicate_v5', JSON.stringify(st)); renderBank(); }
-function renderBank() {
-  const bet = STEPS[Math.min(st.step, STEPS.length - 1)];
-  document.getElementById('bankVal').innerText = st.bank + ' DH';
-  const pEl = document.getElementById('profitVal');
-  pEl.innerText = (st.profit >= 0 ? '+' : '') + st.profit + ' DH';
-  pEl.style.color = st.profit >= 450 ? '#fbbf24' : (st.profit >= 0 ? '#34d399' : '#f87171');
-  document.getElementById('stepVal').innerText = (st.step + 1) + ' / 8';
-  document.getElementById('nextBet').innerText = bet + ' DH';
-  document.getElementById('recovTxt').innerText = st.profit >= 450 ? '🏆 تم تحقيق الهدف اليومي (450 DH) — يُنصح بالتوقف!' : (st.lostChain > 0 ? `خسارة السلسلة المراد استردادها: ${st.lostChain} DH` : 'بداية نظيفة — انتظر إشارة صيد خضراء');
+const STAGES =;
+let state = JSON.parse(localStorage.getItem('ms_v5')) || {cap: 3000, prof: 0, idx: 0};
+
+function saveUI() {
+  localStorage.setItem('ms_v5', JSON.stringify(state));
+  document.getElementById('st-cap').innerText = 'DH ' + state.cap;
+  document.getElementById('st-prof').innerText = 'DH ' + state.prof;
+  document.getElementById('st-stg').innerText = '8 / ' + (state.idx + 1);
+  document.getElementById('st-bet').innerText = 'DH ' + STAGES[state.idx];
 }
-function recordLoss() {
-  const bet = STEPS[Math.min(st.step, STEPS.length - 1)];
-  st.bank -= bet; st.profit -= bet; st.lostChain += bet;
-  if (st.step < STEPS.length - 1) st.step++;
-  saveSt();
+
+function recordResult(win) {
+  let bet = STAGES[state.idx];
+  if (win) {
+    let gain = parseFloat(prompt('أدخل مبلغ الربح الإجمالي المسترجع من SOREC (DH):', bet * 3));
+    if (!gain || isNaN(gain)) return;
+    let net = Math.round(gain - bet);
+    state.cap += net; state.prof += net; state.idx = 0;
+  } else {
+    state.cap -= bet; state.prof -= bet;
+    state.idx = state.idx < 7 ? state.idx + 1 : 0;
+  }
+  saveUI();
 }
-function recordWin() {
-  const bet = STEPS[Math.min(st.step, STEPS.length - 1)];
-  const payout = parseFloat(prompt(`أدخل إجمالي مبلغ الفوز الذي دفعته الوكالة (بالدرهم) لرهان ${bet} DH:`, bet * 4));
-  if (!isNaN(payout) && payout > 0) {
-    const net = Math.round(payout - bet);
-    st.bank += net; st.profit += net;
-    if (payout >= st.lostChain + bet) { st.step = 0; st.lostChain = 0; }
-    else { st.lostChain = Math.max(0, st.lostChain - net); st.step = Math.max(0, st.step - 1); }
-    saveSt();
+
+function resetBank() {
+  if (confirm('هل تريد تصفير رأس المال إلى 3000 DH؟')) {
+    state = {cap: 3000, prof: 0, idx: 0}; saveUI();
   }
 }
-function resetDay() { if (confirm('بدء يوم جديد برأس مال 3000 DH؟')) { st = { bank: 3000, profit: 0, step: 0, lostChain: 0 }; saveSt(); } }
-renderBank();
+
 async function pasteTxt() {
-  try { document.getElementById('rawTxt').value = await navigator.clipboard.readText(); }
-  catch (e) { alert("اضغط مطولاً داخل المربع واختر لصق"); }
+  try { document.getElementById('raw').value = await navigator.clipboard.readText(); }
+  catch (e) { alert('اضغط مطولاً داخل المربع واختر لصق'); }
 }
-function clearTxt() { document.getElementById('rawTxt').value = ''; document.getElementById('res').innerHTML = ''; }
 
-function parseData(txt) {
-  const map = {};
-  const isRap = /Répartition des enjeux|Rap\.\s*prob/i.test(txt);
-  const isTrot = /attel|mont[ée]|trot|autostart|\bD4\b|\bDA\b|\bDP\b/i.test(txt);
-  const lines = txt.split(/\n+/).map(l => l.trim()).filter(Boolean);
-  for (let i = 0; i < lines.length; i++) {
-    let num = 0, nom = "", extra = "";
-    const mMob = lines[i].match(/^(\d{1,2})\.\s*([A-ZÀ-Ÿ][A-ZÀ-Ÿ\s\-'.]{2,25})(.*)$/i);
-    const mDesk = lines[i].match(/^(\d{1,2})$/);
-    if (mMob) { num = parseInt(mMob[1]); nom = mMob[2]; extra = mMob[3]; }
-    else if (mDesk && lines[i+1]) {
-      let cand = /^CASAQUE/i.test(lines[i+1]) ? (lines[i+2] || "") : lines[i+1];
-      if (/^[A-ZÀ-Ÿ][A-ZÀ-Ÿ\s\-'.]{2,25}$/i.test(cand)) { num = parseInt(mDesk[1]); nom = cand; }
-    }
-    if (num >= 1 && num <= 24 && !map[num] && !/^(PMU|GENY|COURSE|PRIX|TOTAL|REUNION|COTE|CASAQUE|LES \d)/i.test(nom)) {
-      const chunk = extra + " " + lines.slice(i, i + 14).join(" ");
-      if (/NON PARTANT|\bNP\b/i.test(chunk)) continue;
-      const percs = [...chunk.matchAll(/(\d{1,2}[.,]\d)\s*%/g)].map(x => parseFloat(x[1].replace(",", ".")));
-      const cleanNoPct = chunk.replace(/\d{1,2}[.,]\d\s*%/g, "").replace(/\([0-9]+\)/g, "").replace(/\b[4-7]\d(?:[.,]5)?\s*kg/gi, "");
-      const nums = [...cleanNoPct.matchAll(/\b(\d{1,3}(?:[.,]\d)?)\b/g)].map(x => parseFloat(x[1].replace(",", "."))).filter(v => v >= 1.1 && v <= 500 && v !== num);
-      const cordeM = isTrot ? null : chunk.match(/\((\d{1,2})\)/);
-      const poidsM = isTrot ? null : chunk.match(/(?:Poids\s*:?\s*|\b)([4-7]\d(?:[.,]5)?)\s*kg/i);
-      const musM = chunk.replace(/\b(1[6-9]\d\d|[2-4]\d\d\d)\b/g, "").match(/\b([0-9DaApPtTrR]{3,14})\b/);
-      map[num] = {
-        num, nom: nom.trim().toUpperCase(), isRap, isTrot,
-        corde: cordeM ? parseInt(cordeM[1]) : 0,
-        poids: poidsM ? parseFloat(poidsM[1].replace(',', '.')) : 0,
-        pmuRef: nums[0] || 99, pmuLive: nums[1] || nums[0] || 99,
-        gbRef: nums[2] || nums[0] || 99, gbLive: nums[3] || nums[1] || 99,
-        pctRef: percs[0] || 0, pctLive: percs[1] || percs[0] || 0, pctGb: percs[3] || percs[2] || 0,
-        downArrow: /▼/.test(chunk), upArrow: /▲/.test(chunk), mus: musM ? musM[1] : "",
-        d4: /\bD4\b/.test(chunk), partFer: /\b(DA|DP|P4|PA|PP)\b/.test(chunk),
-        firstD4: /(1[èe]re|premi[èe]re)/i.test(chunk)
-      };
+function clearAll() {
+  document.getElementById('raw').value = '';
+  document.getElementById('output').innerHTML = '';
+}
+saveUI();
+function parseGeny(raw) {
+  let disc = /Attelé|Monté/i.test(raw) ? 'TROT' : (/Haies|Steeple|Cross/i.test(raw) ? 'OBSTACLE' : 'PLAT');
+  let clean = raw.split(/Bon à savoir|PRONOSTIC DE LA|PASSÉ DE LA COURSE|Le fil info/i)[0];
+  let startIdx = clean.search(/\bPartants\b/i);
+  if (startIdx !== -1) clean = clean.slice(startIdx);
+  let tokens = clean.split(/[\r\n\t]+/).map(t => t.trim()).filter(t => t.length > 0);
+  let horses = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (/^([1-9]|1[0-9]|20)$/.test(tokens[i]) && tokens[i+1] && /Casaque/i.test(tokens[i+1])) {
+      let num = parseInt(tokens[i]);
+      if (horses.some(h => h.num === num)) continue;
+      let name = tokens[i+2] || ('Cheval ' + num);
+      let block = tokens.slice(i+2, i+12);
+      let odds = [], mus = '', gains = 0, drv = block[3] || '', trn = block[4] || '';
+      block.forEach(b => {
+        if (/^[0-9DTRAdmpach\(\)]{4,}$/.test(b) && /[a-z]/i.test(b)) mus = b;
+        if (/^\d{1,3}(\s\d{3})+$/.test(b)) gains = parseInt(b.replace(/\s/g, ''));
+        if (/^\d+([,\.]\d+)?$/.test(b)) {
+          let v = parseFloat(b.replace(',', '.'));
+          if (v >= 1.1 && v <= 400) odds.push(v);
+        }
+      });
+      let pmu = odds.length >= 2 ? odds[odds.length - 2] : (odds[0] || 15);
+      let geny = odds.length >= 2 ? odds[odds.length - 1] : pmu;
+      horses.push({num, name, drv, trn, mus, gains, pmu, geny});
     }
   }
-  return Object.values(map);
+  return {disc, horses};
 }
-
-function hunt() {
-  const txt = document.getElementById('rawTxt').value;
-  const res = document.getElementById('res');
-  const runners = parseData(txt);
-  if (!runners.length) { res.innerHTML = '<div class="decision stop">⚠️ لم يتم العثور على بيانات!</div>'; return; }
-  const isRap = runners[0].isRap;
-  const disc = /haies|steeple|cross|obstacle/i.test(txt) ? 'OBSTACLE' : (runners[0].isTrot ? 'TROT' : 'PLAT');
-  const validW = runners.filter(r => r.poids > 40).map(r => r.poids);
-  const avgW = validW.length ? validW.reduce((a, b) => a + b, 0) / validW.length : 57.5;
-
-  runners.forEach(r => {
-    let sc = 0, tags = [];
-    if (isRap) {
-      const pmuDrop = r.pmuRef - r.pmuLive, gbDrop = r.gbRef - r.gbLive, pctGain = r.pctLive - r.pctRef;
-      if (pctGain >= 0.6 && r.pmuLive >= 3.8) { sc += 32; tags.push(`🔥 هجوم صامت (+${pctGain.toFixed(1)}%)`); }
-      if ((pmuDrop >= 0.4 || gbDrop >= 1.2) && r.pmuLive >= 3.8 && r.pmuLive <= 25) { sc += 26; tags.push(`💰 هبوط كوطة (${r.pmuRef}→${r.pmuLive})`); }
-      if (r.downArrow && r.pmuLive >= 3.8) { sc += 18; tags.push('▼▼ اتجاه ذكي'); }
-      if (r.pctGb >= r.pctLive + 2.5 && r.pmuLive >= 5.0) { sc += 22; tags.push(`🕵️ محترفو Gb (${r.pctGb}%)`); }
-      if (r.pmuLive >= 25 && (r.gbLive <= r.pmuLive * 0.75 || r.pctGb >= 1.5)) { sc += 28; tags.push(`💣 قنبلة تناقض (${r.pmuLive})`); }
-      if (r.pctLive >= 21 && r.pmuLive <= 3.8) { sc -= 35; tags.push(`🚫 فخ الجمهور (${r.pctLive}%)`); }
-      if (r.upArrow || (r.pmuLive - r.pmuRef >= 1.5 && r.pmuRef < 15)) { sc -= 22; tags.push('📉 هروب أموال'); }
-    } else {
-      const drop = r.pmuRef - r.pmuLive;
-      if (drop >= 0.8 && r.pmuLive < 25) { sc += 26; tags.push(`💰 هبوط ذكي (${r.pmuRef}→${r.pmuLive})`); }
-      else if (drop <= -1.2 && r.pmuRef < 15) { sc -= 18; tags.push('📉 هروب أموال'); }
-      if (disc === 'PLAT') {
-        if (r.poids > 0 && r.poids <= avgW - 1.0) { sc += 22; tags.push(`🪶 خفيف ${r.poids}kg`); }
-        if (r.corde >= 1 && r.corde <= 3) { sc += 20; tags.push(`🚪 بوابة ذهبية ${r.corde}`); }
-        else if (r.corde >= 4 && r.corde <= 5) { sc += 12; tags.push(`🚪 بوابة ${r.corde}`); }
-        if (r.pmuLive <= 4.5 && r.poids >= avgW + 1.5) { sc -= 28; tags.push('💣 فخ وزن ثقيل'); }
-      } else if (disc === 'TROT') {
-        if (r.firstD4) { sc += 36; tags.push('🔥 1ERE-D4'); }
-        else if (r.d4) { sc += 20; tags.push('👟 D4'); }
-        else if (r.partFer) { sc += 12; tags.push('👟 PART'); }
-        if (r.pmuLive <= 4.5 && !r.d4 && !r.partFer) { sc -= 25; tags.push('💣 فخ بحذائه'); }
-      }
-    }
-    r.score = sc; r.tags = tags;
+function analyzeRace() {
+  let raw = document.getElementById('raw').value.trim();
+  let out = document.getElementById('output');
+  if (!raw) { out.innerHTML = '<div class="res-card">⚠️ الصندوق فارغ!</div>'; return; }
+  let {disc, horses} = parseGeny(raw);
+  if (horses.length < 2) {
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ لم يتم العثور على جدول المشاركين. تأكد من نسخ صفحة Partants من Geny.</div>';
+    return;
+  }
+  let maxG = Math.max(...horses.map(h => h.gains), 1);
+  horses.forEach(h => {
+    let sc = (100 / h.pmu) + (h.gains / maxG) * 15;
+    let tags = [];
+    if (h.pmu > h.geny * 1.08 && h.pmu <= 25) { sc += 22; tags.push('<span class="badge b-green">📉 هجوم ذكي</span>'); }
+    if (h.pmu < 7.5 && h.geny > h.pmu * 1.22 && /D/i.test(h.mus)) { sc -= 22; tags.push('<span class="badge b-red">⚠️ فخ جمهور</span>'); }
+    if (h.drv && h.drv === h.trn) { sc += 10; tags.push('<span class="badge b-gold">🤝 مدرب/سائق</span>'); }
+    if (/Abrivard|Gelormini|Raffin|Bazire|Verva|Soumillon|Guyon|Barzalona/i.test(h.drv)) { sc += 12; tags.push('<span class="badge b-gold">⭐ نجم</span>'); }
+    let wins = (h.mus.match(/1[a-z]/gi) || []).length;
+    sc += wins * 6;
+    h.score = Math.round(sc); h.tags = tags.join(' ');
   });
-
-  runners.sort((a, b) => b.score - a.score);
-  const top = runners.filter(x => x.score >= 24);
-  const bet = STEPS[Math.min(st.step, STEPS.length - 1)];
-  let html = top.length >= 2
-    ? `<div class="decision play">✅ القرار: العب الآن بـ ${bet} DH (Couplé Placé)<br><span style="font-size:22px;color:#fbbf24">🎯 ${top[0].num} - ${top[1].num}</span></div>`
-    : `<div class="decision stop">🛑 القرار: لا تلعب (احتفظ بالـ ${bet} DH للسباق القادم)</div>`;
-
-  runners.forEach(r => {
-    const cls = r.score < 0 ? 'red' : (r.score >= 25 ? 'green' : (r.score > 0 ? 'gold' : ''));
-    const sub = r.isRap ? `PMU: ${r.pmuRef}→${r.pmuLive} | رهان: ${r.pctRef}%→${r.pctLive}%` : `كوطة: ${r.pmuLive} ${r.poids?r.poids+'kg':''}`;
-    html += `<div class="card ${cls}"><b>#${r.num} ${r.nom}</b> — السر: <b>${r.score}</b><br><span class="tag" style="color:#94a3b8">${sub}</span> ${r.tags.map(t => `<span class="tag">${t}</span>`).join('')}</div>`;
+  horses.sort((a, b) => b.score - a.score);
+  let top = horses.slice(0, 3);
+  let html = `<div class="res-card"><div style="color:#38bdf8;font-weight:bold">📡 التخصص: ${disc} (${horses.length} مشارك)</div>`;
+  html += `<div style="font-size:17px;margin:8px 0;color:#fbbf24">🎯 ثنائي Couplé Placé: <b>[ ${top[0].num} - ${top[1].num} ]</b> (احتياط: ${top[2].num})</div>`;
+  top.forEach((h, idx) => {
+    html += `<div style="border-top:1px solid #334155;padding:6px 0"><b>#${idx+1} | رقم ${h.num} - ${h.name}</b> (PMU: ${h.pmu} / Geny: ${h.geny})<br>${h.tags}</div>`;
   });
-  res.innerHTML = html;
+  out.innerHTML = html + '</div>';
 }
 </script>
 </body>
