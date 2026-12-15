@@ -72,10 +72,9 @@ function rec(w) {
 function rst() { if (confirm('تصفير إلى 3000 DH؟')) { st = {cap: 3000, prof: 0, idx: 0}; ui(); } }
 ui();
 
-const CDN_BASE = 'https://' + 'https://cloudflare.com' + '/ajax/libs/pdf.js/3.11.174/';
-const sTag = document.createElement('script');
-sTag.src = CDN_BASE + 'pdf.min.js';
-document.head.appendChild(sTag);
+const CDN_BASE = 'https://unpkg.com';
+const sTag = document.createElement('script'); sTag.src = CDN_BASE + 'pdf.min.js'; document.head.appendChild(sTag);
+
 
 async function loadPDF(ev) {
   let file = ev.target.files.item(0);
