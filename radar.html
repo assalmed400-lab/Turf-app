@@ -72,53 +72,48 @@ function rec(w) {
 function rst() { if (confirm('تصفير إلى 3000 DH؟')) { st = {cap: 3000, prof: 0, idx: 0}; ui(); } }
 ui();
 
-async function inflateStream(u8) {
-  try {
-    let ds = new DecompressionStream('deflate');
-    let w = ds.writable.getWriter(); w.write(u8); w.close();
-    let buf = await new Response(ds.readable).arrayBuffer();
-    return new TextDecoder('latin1').decode(buf);
-  } catch (e) { return ''; }
-}
+const CDN_BASE = 'https://' + 'https://cloudflare.com' + '/ajax/libs/pdf.js/3.11.174/';
+const sTag = document.createElement('script');
+sTag.src = CDN_BASE + 'pdf.min.js';
+document.head.appendChild(sTag);
 
 async function loadPDF(ev) {
   let file = ev.target.files.item(0);
   if (!file) return;
   let out = document.getElementById('out');
-  out.innerHTML = '<div class="res-card">⏳ جاري فك ضغط وقراءة ملف PDF محلياً...</div>';
-  let bytes = new Uint8Array(await file.arrayBuffer());
-  let rawBin = new TextDecoder('latin1').decode(bytes);
-  let extracted = '';
-  let pos = 0;
-  while ((pos = rawBin.indexOf('stream', pos)) !== -1) {
-    let sStart = pos + 6;
-    if (rawBin.charCodeAt(sStart) === 13) sStart++;
-    if (rawBin.charCodeAt(sStart) === 10) sStart++;
-    let sEnd = rawBin.indexOf('endstream', sStart);
-    if (sEnd === -1) break;
-    let chunk = bytes.slice(sStart, sEnd);
-    let dec = await inflateStream(chunk);
-    if (dec.includes('BT') && dec.includes('Tj')) {
-      let parts = dec.match(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g);
-      if (parts) parts.forEach(p => { extracted += p.replace(/^\(|\)\s*Tj$/g, '') + ' '; });
-      extracted += '\n';
-    }
-    pos = sEnd + 9;
+  if (!window.pdfjsLib) {
+    out.innerHTML = '<div class="res-card">⏳ جاري تهيئة قارئ PDF، اضغط مرة أخرى بعد ثانيتين...</div>';
+    return;
   }
-  buildRaces(extracted);
+  pdfjsLib.GlobalWorkerOptions.workerSrc = CDN_BASE + 'pdf.worker.min.js';
+  out.innerHTML = '<div class="res-card">⏳ جاري استخراج سباقات الملف...</div>';
+  try {
+    let buf = await file.arrayBuffer();
+    let pdf = await pdfjsLib.getDocument({data: buf}).promise;
+    let extracted = '';
+    for (let p = 1; p <= pdf.numPages; p++) {
+      let page = await pdf.getPage(p);
+      let tc = await page.getTextContent();
+      extracted += '\n' + tc.items.map(it => it.str).join(' ');
+    }
+    buildRaces(extracted);
+  } catch (e) {
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ خطأ في قراءة PDF: ' + e.message + '</div>';
+  }
 }
+
 function buildRaces(txt) {
   let out = document.getElementById('out');
   let sel = document.getElementById('raceSel');
   let chunks = txt.split(/Race No\s+(?=\d+\s+\d{1,2}\s+[A-Za-z]{3})/i);
   racesData = Array();
   for (let i = 1; i < chunks.length; i++) {
-    let rMatch = chunks.at(i).match(/^(\d+)\s+([^\n]+)/);
-    let title = rMatch ? ('السباق ' + rMatch.at(1) + ' - ' + rMatch.at(2).slice(0, 35)) : ('سباق ' + i);
+    let rMatch = chunks.at(i).match(/^(\d+)\s+([0-9]{1,2}\s+[A-Za-z]{3}\s+\d{2}\s+[0-9:apm]+\s+[A-Z\-\s]+\d+m)/i);
+    let title = rMatch ? ('السباق ' + rMatch.at(1) + ' | ' + rMatch.at(2)) : ('السباق ' + i);
     racesData.push({title, body: chunks.at(i)});
   }
   if (racesData.length === 0) {
-    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ لم يتم العثور على سباقات في الملف.</div>';
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ لم يتم العثور على سباقات Racing & Sports في الملف.</div>';
     return;
   }
   sel.innerHTML = '';
@@ -137,18 +132,18 @@ function analyzeSelected() {
   let out = document.getElementById('out');
   let hrs = Array();
   let sumSec = body.split(/\b1\.\s+[A-Z]{3,}/).at(0);
-  let rowRe = /\b([1-9]|1[0-9]|20)\.\s+([0-9xXpPfFrR]{3,6})\s*([A-Za-z][A-Za-z0-9'\-\s]{2,24}?)\s+\d{1,2}[fmgch]\s+[\d\.]+kg/g;
+  let rowRe = /\b([1-9]|1[0-9]|20)\.\s*([0-9xXpPfFrR]{2,6})\s*([A-Za-z][A-Za-z0-9'\-\s]{2,24}?)\s+\d{1,2}[fmgch]\s+[\d\.]+kg/g;
   let m;
   while ((m = rowRe.exec(sumSec)) !== null) {
     let num = parseInt(m.at(1));
     if (!hrs.some(h => h.num === num)) hrs.push({num, ff: m.at(2), name: m.at(3).trim(), api: 0, pm12: 0, jt: 0, bf: false});
   }
   hrs.forEach(h => {
-    let cardRe = new RegExp('\\b' + h.num + '\\.\\s+' + h.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 10) + '([\\s\\S]{100,1400}?)(?=\\b' + (h.num + 1) + '\\.\\s+[A-Z]{3,}|$)', 'i');
+    let cardRe = new RegExp('\\b' + h.num + '\\.\\s+' + h.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 8) + '([\\s\\S]{80,1600}?)(?=\\b' + (h.num + 1) + '\\.\\s+[A-Z]{3,}|$)', 'i');
     let cm = body.match(cardRe);
     if (cm) {
       let c = cm.at(1);
-      let apiM = c.match(/CarPM\/s\s+12mPM\/s\s+API[\s\S]{0,60}?\$[\d,]+\s+\$?([\d,]+)\s+([\d\.]+)/i);
+      let apiM = c.match(/CarPM\/s\s+12mPM\/s\s+API[\s\S]{0,80}?\$[\d,]+\s+\$?([\d,]+)\s+([\d\.]+)/i);
       if (apiM) { h.pm12 = parseInt(apiM.at(1).replace(/,/g, '')); h.api = parseFloat(apiM.at(2)); }
       let jtM = c.match(/J\/T:\s*\d+-\d+-\d+\s+(\d+)%/i);
       if (jtM) h.jt = parseInt(jtM.at(1));
@@ -177,3 +172,4 @@ function analyzeSelected() {
 </script>
 </body>
 </html>
+
