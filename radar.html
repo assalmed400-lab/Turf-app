@@ -3,8 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MASTER SYNDICATE v6.5</title>
-<script src="https://cloudflare.com"></script>
+<title>MASTER SYNDICATE v7.0 PDF</title>
 <style>
 body{background:#0b0f19;color:#f1f5f9;font-family:sans-serif;margin:0;padding:10px}
 .box{background:#151c2c;border:1px solid #2a354d;border-radius:12px;padding:10px;margin-bottom:10px}
@@ -16,18 +15,17 @@ h1{font-size:17px;text-align:center;color:#fbbf24;margin:0 0 10px}
 .bet-card{background:#291d0e;border:1px solid #f59e0b;border-radius:10px;padding:8px;text-align:center;margin:8px 0}
 .bet-amt{font-size:22px;font-weight:bold;color:#fff;margin-top:2px}
 .btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
-button{border:none;border-radius:8px;padding:12px 4px;font-weight:bold;font-size:13px;cursor:pointer}
+button,select{border:none;border-radius:8px;padding:12px 6px;font-weight:bold;font-size:13px;cursor:pointer}
 .btn-win{background:#10b981;color:#052e16}.btn-loss{background:#f87171;color:#450a0a}.btn-rst{background:#64748b;color:#fff}
-.btn-paste{background:#f59e0b;color:#1e1b08}.btn-scan{background:#38bdf8;color:#082f49}.btn-clr{background:#ef4444;color:#fff}
-.btn-pdf{background:#8b5cf6;color:#fff;width:100%;margin-top:6px}
-textarea{width:100%;height:75px;background:#090d16;color:#38bdf8;border:1px solid #334155;border-radius:8px;padding:8px;box-sizing:border-box;font-size:12px;direction:ltr}
+.btn-pdf{background:#8b5cf6;color:#fff;width:100%;font-size:15px}
+select{background:#1e293b;color:#fbbf24;width:100%;margin-top:8px;border:1px solid #fbbf24}
 .res-card{background:#1e293b;border-right:4px solid #fbbf24;padding:10px;border-radius:8px;margin-top:10px}
 .badge{display:inline-block;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;margin:2px}
 .b-gold{background:#fbbf24;color:#000}.b-green{background:#10b981;color:#000}.b-red{background:#ef4444;color:#fff}
 </style>
 </head>
 <body>
-<h1>👑 MASTER SYNDICATE v6.5 (PDF)</h1>
+<h1>👑 MASTER SYNDICATE v7.0 (PDF PRO)</h1>
 <div class="box">
   <div class="grid">
     <div class="stat"><div class="val" id="st-cap">DH 3000</div><div class="lbl">رأس المال</div></div>
@@ -45,20 +43,16 @@ textarea{width:100%;height:75px;background:#090d16;color:#38bdf8;border:1px soli
   </div>
 </div>
 <div class="box">
-  <textarea id="raw" placeholder="ألصق نص السباق أو ارفع ملف PDF أدناه..."></textarea>
-  <div class="btns" style="margin-top:8px">
-    <button class="btn-paste" onclick="pst()">📋 لصق</button>
-    <button class="btn-scan" onclick="run()">⚡ كشف السر</button>
-    <button class="btn-clr" onclick="clr()">مسح</button>
-  </div>
-  <input type="file" id="pdfFile" accept="application/pdf" style="display:none" onchange="readPDF(event)">
-  <button class="btn-pdf" onclick="document.getElementById('pdfFile').click()">📄 رفع وتحليل ملف PDF</button>
+  <input type="file" id="pdfFile" accept="application/pdf" style="display:none" onchange="loadPDF(event)">
+  <button class="btn-pdf" onclick="document.getElementById('pdfFile').click()">📄 اختر ملف PDF (Racing & Sports)</button>
+  <select id="raceSel" style="display:none" onchange="analyzeSelected()"></select>
 </div>
 <div id="out"></div>
 <script>
-pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cloudflare.com';
 const STG = Array(12, 24, 48, 96, 180, 336, 624, 1152);
 let st = JSON.parse(localStorage.getItem('ms_v5')) || {cap: 3000, prof: 0, idx: 0};
+let racesData = Array();
+
 function ui() {
   localStorage.setItem('ms_v5', JSON.stringify(st));
   document.getElementById('st-cap').innerText = 'DH ' + st.cap;
@@ -76,75 +70,108 @@ function rec(w) {
   ui();
 }
 function rst() { if (confirm('تصفير إلى 3000 DH؟')) { st = {cap: 3000, prof: 0, idx: 0}; ui(); } }
-async function pst() { try { document.getElementById('raw').value = await navigator.clipboard.readText(); } catch (e) { alert('اضغط مطولاً داخل المربع واختر لصق'); } }
-function clr() { document.getElementById('raw').value = ''; document.getElementById('out').innerHTML = ''; }
 ui();
 
-async function readPDF(ev) {
+async function inflateStream(u8) {
+  try {
+    let ds = new DecompressionStream('deflate');
+    let w = ds.writable.getWriter(); w.write(u8); w.close();
+    let buf = await new Response(ds.readable).arrayBuffer();
+    return new TextDecoder('latin1').decode(buf);
+  } catch (e) { return ''; }
+}
+
+async function loadPDF(ev) {
   let file = ev.target.files.item(0);
   if (!file) return;
-  document.getElementById('out').innerHTML = '<div class="res-card">⏳ جاري قراءة PDF...</div>';
-  try {
-    let pdf = await pdfjsLib.getDocument({data: await file.arrayBuffer()}).promise;
-    let txt = '';
-    for (let p = 1; p <= pdf.numPages; p++) {
-      let c = await (await pdf.getPage(p)).getTextContent();
-      txt += '\n' + c.items.map(it => it.str).join('\n');
+  let out = document.getElementById('out');
+  out.innerHTML = '<div class="res-card">⏳ جاري فك ضغط وقراءة ملف PDF محلياً...</div>';
+  let bytes = new Uint8Array(await file.arrayBuffer());
+  let rawBin = new TextDecoder('latin1').decode(bytes);
+  let extracted = '';
+  let pos = 0;
+  while ((pos = rawBin.indexOf('stream', pos)) !== -1) {
+    let sStart = pos + 6;
+    if (rawBin.charCodeAt(sStart) === 13) sStart++;
+    if (rawBin.charCodeAt(sStart) === 10) sStart++;
+    let sEnd = rawBin.indexOf('endstream', sStart);
+    if (sEnd === -1) break;
+    let chunk = bytes.slice(sStart, sEnd);
+    let dec = await inflateStream(chunk);
+    if (dec.includes('BT') && dec.includes('Tj')) {
+      let parts = dec.match(/\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*Tj/g);
+      if (parts) parts.forEach(p => { extracted += p.replace(/^\(|\)\s*Tj$/g, '') + ' '; });
+      extracted += '\n';
     }
-    document.getElementById('raw').value = txt; run();
-  } catch (e) { document.getElementById('out').innerHTML = '<div class="res-card">❌ خطأ PDF</div>'; }
-}
-function parseGeny(raw) {
-  let clean = raw.split(/Bon à savoir|PRONOSTIC DE LA|PASSÉ DE LA COURSE|Le fil info/i).at(0);
-  let tok = clean.split(/[\r\n\t]+/).map(t => t.trim()).filter(t => t.length > 0);
-  let hrs = Array();
-  for (let i = 0; i < tok.length; i++) {
-    if (/^([1-9]|1[0-9]|20)$/.test(tok.at(i)) && tok.at(i+1) && /Casaque/i.test(tok.at(i+1))) {
-      let num = parseInt(tok.at(i));
-      if (hrs.some(h => h.num === num)) continue;
-      let blk = tok.slice(i+2, i+11), odds = Array(), mus = '', gains = 0;
-      blk.forEach(b => {
-        if (/^[0-9DTRAdmpach\(\)]{4,}$/.test(b) && /[a-z]/i.test(b)) mus = b;
-        if (/^\d{1,3}(\s\d{3})+$/.test(b)) gains = parseInt(b.replace(/\s/g, ''));
-        if (/^\d+([,\.]\d+)?$/.test(b)) { let v = parseFloat(b.replace(',', '.')); if (v >= 1.1 && v <= 400) odds.push(v); }
-      });
-      hrs.push({num, name: tok.at(i+2) || ('Cheval '+num), drv: blk.at(3)||'', trn: blk.at(4)||'', mus, gains, pmu: odds.at(-2)||odds.at(0)||15, geny: odds.at(-1)||15});
-    }
+    pos = sEnd + 9;
   }
-  return hrs;
+  buildRaces(extracted);
 }
-function parseGeneral(raw) {
-  let lines = raw.split(/[\r\n]+/).map(l => l.trim()).filter(l => l.length > 0), hrs = Array(), cur = null;
-  lines.forEach(ln => {
-    let m = ln.match(/^(\d{1,2})[\.\)\s\t\-]+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'\-\s]{2,26})/);
-    if (m && parseInt(m.at(1)) <= 24 && !hrs.some(h => h.num === parseInt(m.at(1)))) { cur = {num: parseInt(m.at(1)), name: m.at(2).trim(), drv: '', trn: '', mus: '', gains: 0, odds: Array()}; hrs.push(cur); }
-    if (cur) {
-      let om = ln.match(/\b(\d{1,3}[\.,]\d{1,2})\b/g);
-      if (om) om.forEach(x => { let v = parseFloat(x.replace(',', '.')); if (v >= 1.1 && v <= 300) cur.odds.push(v); });
-      if (/Abrivard|Gelormini|Raffin|Bazire|Verva|Soumillon|Guyon|Barzalona/i.test(ln)) cur.drv = ln;
-    }
+function buildRaces(txt) {
+  let out = document.getElementById('out');
+  let sel = document.getElementById('raceSel');
+  let chunks = txt.split(/Race No\s+(?=\d+\s+\d{1,2}\s+[A-Za-z]{3})/i);
+  racesData = Array();
+  for (let i = 1; i < chunks.length; i++) {
+    let rMatch = chunks.at(i).match(/^(\d+)\s+([^\n]+)/);
+    let title = rMatch ? ('السباق ' + rMatch.at(1) + ' - ' + rMatch.at(2).slice(0, 35)) : ('سباق ' + i);
+    racesData.push({title, body: chunks.at(i)});
+  }
+  if (racesData.length === 0) {
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ لم يتم العثور على سباقات في الملف.</div>';
+    return;
+  }
+  sel.innerHTML = '';
+  racesData.forEach((r, idx) => {
+    let opt = document.createElement('option');
+    opt.value = idx; opt.innerText = r.title;
+    sel.appendChild(opt);
   });
-  hrs.forEach(h => { h.pmu = h.odds.at(0) || 14; h.geny = h.odds.at(-1) || h.pmu; });
-  return hrs;
+  sel.style.display = 'block';
+  analyzeSelected();
 }
-function run() {
-  let raw = document.getElementById('raw').value.trim(), out = document.getElementById('out');
-  if (!raw) return;
-  let disc = /Attelé|Monté|Trot/i.test(raw) ? 'TROT' : (/Haies|Steeple|Cross|Hurdle|Chase/i.test(raw) ? 'OBSTACLE' : 'PLAT');
-  let hrs = /Casaque/i.test(raw) ? parseGeny(raw) : parseGeneral(raw);
-  if (hrs.length < 2) { out.innerHTML = '<div class="res-card">❌ لم يتم العثور على المشاركين</div>'; return; }
-  let maxG = Math.max(...hrs.map(h => h.gains), 1);
+
+function analyzeSelected() {
+  let idx = parseInt(document.getElementById('raceSel').value) || 0;
+  let body = racesData.at(idx).body;
+  let out = document.getElementById('out');
+  let hrs = Array();
+  let sumSec = body.split(/\b1\.\s+[A-Z]{3,}/).at(0);
+  let rowRe = /\b([1-9]|1[0-9]|20)\.\s+([0-9xXpPfFrR]{3,6})\s*([A-Za-z][A-Za-z0-9'\-\s]{2,24}?)\s+\d{1,2}[fmgch]\s+[\d\.]+kg/g;
+  let m;
+  while ((m = rowRe.exec(sumSec)) !== null) {
+    let num = parseInt(m.at(1));
+    if (!hrs.some(h => h.num === num)) hrs.push({num, ff: m.at(2), name: m.at(3).trim(), api: 0, pm12: 0, jt: 0, bf: false});
+  }
   hrs.forEach(h => {
-    let sc = (100 / h.pmu) + (h.gains / maxG) * 15, tags = Array();
-    if (h.pmu > h.geny * 1.08 && h.pmu <= 25) { sc += 22; tags.push('<span class="badge b-green">📉 هجوم ذكي</span>'); }
-    if (h.pmu < 7.5 && h.geny > h.pmu * 1.22) { sc -= 20; tags.push('<span class="badge b-red">⚠️ فخ</span>'); }
-    if (/Abrivard|Gelormini|Raffin|Bazire|Verva|Soumillon|Guyon|Barzalona/i.test(h.drv)) { sc += 12; tags.push('<span class="badge b-gold">⭐ نجم</span>'); }
+    let cardRe = new RegExp('\\b' + h.num + '\\.\\s+' + h.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 10) + '([\\s\\S]{100,1400}?)(?=\\b' + (h.num + 1) + '\\.\\s+[A-Z]{3,}|$)', 'i');
+    let cm = body.match(cardRe);
+    if (cm) {
+      let c = cm.at(1);
+      let apiM = c.match(/CarPM\/s\s+12mPM\/s\s+API[\s\S]{0,60}?\$[\d,]+\s+\$?([\d,]+)\s+([\d\.]+)/i);
+      if (apiM) { h.pm12 = parseInt(apiM.at(1).replace(/,/g, '')); h.api = parseFloat(apiM.at(2)); }
+      let jtM = c.match(/J\/T:\s*\d+-\d+-\d+\s+(\d+)%/i);
+      if (jtM) h.jt = parseInt(jtM.at(1));
+      if (/Gear Change\s+Bare Foot/i.test(c)) h.bf = true;
+    }
+    let sc = (h.api * 15) + (h.pm12 / 250) + (h.jt * 0.6);
+    let tags = Array();
+    if (h.api >= 3.5) tags.push('<span class="badge b-gold">🔥 API ' + h.api + '</span>');
+    if (h.jt >= 15) tags.push('<span class="badge b-green">🤝 J/T ' + h.jt + '%</span>');
+    if (h.bf) { sc += 10; tags.push('<span class="badge b-green">👟 حافي</span>'); }
+    let wCount = (h.ff.slice(-3).match(/1/g) || Array()).length;
+    sc += wCount * 8;
+    if (wCount >= 1) tags.push('<span class="badge b-gold">🏆 فوز حديث</span>');
     h.score = Math.round(sc); h.tags = tags.join(' ');
   });
   hrs.sort((a, b) => b.score - a.score);
+  if (hrs.length < 2) { out.innerHTML = '<div class="res-card">❌ تعذر استخراج جدول الخيول.</div>'; return; }
   let h1 = hrs.at(0), h2 = hrs.at(1), h3 = hrs.at(2);
-  let html = `<div class="res-card"><div style="color:#38bdf8;font-weight:bold">📡 ${disc} (${hrs.length} مشارك)</div><div style="font-size:17px;margin:8px 0;color:#fbbf24">🎯 Couplé Placé: <b>( ${h1.num} - ${h2.num} )</b> (احتياط: ${h3 ? h3.num : '-'})</div>`;
-  hrs.slice(0, 3).forEach((h, i) => { html += `<div style="border-top:1px solid #334155;padding:6px 0"><b>#${i+1} | ${h.num} - ${h.name}</b> (${h.pmu} / ${h.geny})<br>${h.tags}</div>`; });
+  let html = `<div class="res-card"><div style="color:#38bdf8;font-weight:bold">📡 المشاركون: ${hrs.length} حصان</div>`;
+  html += `<div style="font-size:17px;margin:8px 0;color:#fbbf24">🎯 ثنائي Couplé Placé: <b>( ${h1.num} - ${h2.num} )</b> (احتياط: ${h3 ? h3.num : '-'})</div>`;
+  hrs.slice(0, 3).forEach((h, i) => {
+    html += `<div style="border-top:1px solid #334155;padding:6px 0"><b>#${i+1} | رقم ${h.num} - ${h.name}</b> (API: ${h.api})<br>${h.tags}</div>`;
+  });
   out.innerHTML = html + '</div>';
 }
 </script>
