@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MASTER SYNDICATE v7.3 PDF PRO</title>
+<title>MASTER SYNDICATE v7.4 PDF PRO</title>
 <style>
 body{background:#0b0f19;color:#f1f5f9;font-family:sans-serif;margin:0;padding:10px}
 .box{background:#151c2c;border:1px solid #2a354d;border-radius:12px;padding:10px;margin-bottom:10px}
@@ -28,7 +28,7 @@ select{background:#1e293b;color:#fbbf24;width:100%;margin-top:8px;border:1px sol
 </style>
 </head>
 <body>
-<h1>👑 MASTER SYNDICATE v7.3 (PDF PRO)</h1>
+<h1>👑 MASTER SYNDICATE v7.4 (PDF PRO)</h1>
 <div id="status">⏳ جاري تحميل محرك PDF...</div>
 
 <div class="box">
@@ -106,14 +106,13 @@ function initPdfJs() {
 }
 window.addEventListener('load', initPdfJs);
 
-/* ================= استخراج النص بطريقتين ================= */
+/* ================= استخراج النص ================= */
 async function extractBothTexts(pdf) {
   let layoutText = '', rawText = '';
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
     const tc = await page.getTextContent();
 
-    // 1) Raw with EOL
     let rawPage = '';
     tc.items.forEach(it => {
       if (!it.str) return;
@@ -121,7 +120,6 @@ async function extractBothTexts(pdf) {
     });
     rawText += '\n' + rawPage.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n');
 
-    // 2) Layout (Y/X)
     const items = tc.items
       .filter(it => it.str && it.str.trim() !== '')
       .map(it => ({
@@ -156,61 +154,56 @@ async function extractBothTexts(pdf) {
 
 /* ================= كشف السباقات ================= */
 function detectRaces(text) {
-  // أولاً النمط الأصلي الصارم
-  let chunks = [];
-  const strictSplit = text.split(/Race\s+No\.?\s*(?=\d+\s+\d{1,2}\s+[A-Za-z]{3})/i);
-  if (strictSplit.length >= 3) {
-    for (let i = 1; i < strictSplit.length; i++) {
-      const body = strictSplit[i];
-      const m = body.match(/^(\d+)\s+([^\n]{5,90})/i);
-      const title = m ? `سباق ${m[1]} | ${m[2].trim().slice(0,45)}` : `سباق ${i}`;
-      chunks.push({ title, body });
+  // 1) تنسيق السباقات الدولية: PRIX ... RACE N ...
+  let m = [...text.matchAll(/(?:^|\n)\s*(PRIX\s+[^\n]{2,120}?\bRACE\s+\d+[^\n]{0,60})/gim)];
+  if (m.length === 0) {
+    m = [...text.matchAll(/(?:^|\n)\s*(RACE\s+\d+\s+[^\n]{3,100})/gim)];
+  }
+  if (m.length >= 1) {
+    const chunks = [];
+    for (let i = 0; i < m.length; i++) {
+      const start = m[i].index;
+      const end = i + 1 < m.length ? m[i + 1].index : text.length;
+      const body = text.slice(start, end);
+      if (/#Runners|Life:|JogStart|Harnessed|T\s*-/.test(body) || m.length === 1) {
+        chunks.push({ title: m[i][1].trim().replace(/\s+/g, ' ').slice(0, 75), body });
+      }
     }
-    return chunks;
+    if (chunks.length) return chunks;
   }
 
-  // أنماط بديلة (Réunion/Course - Course N - Nème course - Prix)
+  // 2) الأنماط المغربية/الفرنسية القديمة
   const patterns = [
     /(?:^|\n)\s*R(\d+)\s*C(\d+)\b/gi,
     /(?:^|\n)\s*(?:Course|COURSE)\s*(?:n°|No\.?|[:.\-])?\s*(\d+)/g,
     /(?:^|\n)\s*(\d{1,2})\s*(?:ère|ème|eme|e)\s*course/gi,
     /(?:^|\n)\s*C(\d+)\s*[-–]/gim
   ];
-
   for (const re of patterns) {
     const matches = [...text.matchAll(re)];
     if (matches.length >= 2 && matches.length <= 22) {
-      chunks = [];
+      const chunks = [];
       for (let i = 0; i < matches.length; i++) {
         const start = matches[i].index;
         const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
         const body = text.slice(start, end);
         const firstLine = body.split('\n').map(s => s.trim()).find(s => s.length > 3) || '';
         const num = matches[i][2] || matches[i][1] || (i + 1);
-        const rNum = matches[i][2] ? `R${matches[i][1]}C${matches[i][2]}` : `سباق ${num}`;
-        chunks.push({ title: `${rNum} | ${firstLine.slice(0,45)}`, body });
+        chunks.push({ title: `سباق ${num} | ${firstLine.slice(0, 50)}`, body });
       }
-      // فلترة المقاطع التي تحتوي على خيول حقيقية أو جدول
-      const valid = chunks.filter(c => extractHorsesFromText(c.body).length >= 3);
-      if (valid.length >= 2) return valid;
-      if (chunks.length >= 2) return chunks;
+      return chunks;
     }
   }
-
-  // آخر حل: Prix
   const prixMatches = [...text.matchAll(/(?:^|\n)\s*Prix\s+[^\n]{3,70}/gi)];
   if (prixMatches.length >= 2 && prixMatches.length <= 20) {
-    chunks = [];
+    const chunks = [];
     for (let i = 0; i < prixMatches.length; i++) {
       const start = prixMatches[i].index;
       const end = i + 1 < prixMatches.length ? prixMatches[i + 1].index : text.length;
-      const body = text.slice(start, end);
-      const firstLine = prixMatches[i][0].trim();
-      chunks.push({ title: firstLine.slice(0, 55), body });
+      chunks.push({ title: prixMatches[i][0].trim().slice(0, 55), body: text.slice(start, end) });
     }
     return chunks;
   }
-
   if (text.trim().length > 100) return [{ title: 'الملف كامل', body: text }];
   return [];
 }
@@ -220,314 +213,7 @@ function isValidHorseName(name) {
   if (!name) return false;
   const n = name.trim();
   if (n.length < 3 || n.length > 28) return false;
-  if (/\d/.test(n)) return false; // يمنع Dec26 / 2850m / 1a
+  if (/\d/.test(n)) return false;
   if (/^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/i.test(n)) return false;
-  if (/(RACE|COURSE|PRIX|REUNION|RÉUNION|ARRIVEE|ARRIVÉE|DEPART|DÉPART|PARTANTS|CHEVAL|JOCKEY|DRIVER|ENTRAINEUR|ENTRAÎNEUR|DISTANCE|GAINS|COTE|MUSIQUE|PERF)/i.test(n)) return false;
-  if (/^(Laval|Cabourg|La Capelle|Vincennes|Deauville|Chantilly|Casablanca|Rabat|Marrakech|El Jadida|Settat|Tanger|Fes|Meknes)$/i.test(n)) return false;
-  const letters = (n.match(/[A-Za-zÀ-ÿ]/g) || []).length;
-  return letters >= 3;
-}
-
-/* ================= استخراج الخيول (غالوب + تروت) ================= */
-function extractHorsesFromText(text) {
-  const byNum = new Map();
-  const lines = text.split('\n').map(l => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
-
-  // نمط 1: الغالوب الكلاسيكي: 1. 1x2p3 NAME 5H 56.5kg
-  const galopRe = /\b(\d{1,2})\.\s*([0-9xXpPfFrR\-]{2,8})?\s*([A-ZÀ-Ý][A-ZÀ-Ý'\- ]{2,25}|[A-ZÀ-Ý][a-zà-ÿ'\-]+(?:\s+[A-ZÀ-Ý]?[a-zà-ÿ'\-]+){0,3})\s+(\d{1,2}\s*[HFMGChfmgc])\s+(\d{2}(?:[.,]\d)?)\s*kg\b/;
-  // نمط 2: تروت / جدول مختصر: 1 NAME ... أو 1. NAME ...
-  const lineStartRe = /^(\d{1,2})[\.\)\-]?\s+(.{3,120})$/;
-
-  function tryAdd(num, name, weight, formStr, ageSex, rawLine) {
-    if (num < 1 || num > 22) return;
-    name = name.replace(/^[\-\s\.]+|[\-\s\.]+$/g, '');
-    if (!isValidHorseName(name)) return;
-    if (weight > 0 && (weight < 45 || weight > 80)) weight = 0;
-    const existing = byNum.get(num);
-    if (!existing) {
-      byNum.set(num, {
-        num, name, weight,
-        formStr: formStr || '',
-        ageSex: ageSex || '',
-        api: 0, pm12: 0, jt: 0, odds: 0, bf: false,
-        rawLine: rawLine || ''
-      });
-    } else {
-      // استبدال إذا كان الاسم الجديد أنظف
-      if (name.length > existing.name.length && existing.formStr === '' && !existing.weight) {
-        existing.name = name;
-        existing.rawLine = rawLine || existing.rawLine;
-      }
-    }
-  }
-
-  for (const line of lines) {
-    // 1) جرّب نمط الغالوب
-    let gm = line.match(galopRe);
-    if (gm) {
-      const num = parseInt(gm[1], 10);
-      const name = gm[3].trim();
-      const ageSex = gm[4].replace(/\s+/g, '');
-      const weight = parseFloat(gm[5].replace(',', '.'));
-      tryAdd(num, name, weight, gm[2] || '', ageSex, line);
-      continue;
-    }
-
-    // 2) سطر يبدأ برقم الحصان
-    const lm = line.match(lineStartRe);
-    if (!lm) continue;
-    const num = parseInt(lm[1], 10);
-    let rest = lm[2];
-
-    // إزالة كود الأداء في البداية إن وجد (مثل 1p2p3p أو x112)
-    let formStr = '';
-    const formM = rest.match(/^([0-9xXpPfFrRaAdD\-]{2,10})\s+(.+)$/);
-    if (formM && /[0-9pPfFrRxXdDaA]/.test(formM[1])) {
-      formStr = formM[1];
-      rest = formM[2];
-    }
-
-    // محاولة استخراج اسم الحصان من بداية rest
-    let name = '', weight = 0, ageSex = '';
-    // وزن إن وجد
-    const wM = rest.match(/(\d{2}(?:[.,]\d)?)\s*kg\b/);
-    if (wM) {
-      const w = parseFloat(wM[1].replace(',', '.'));
-      if (w >= 45 && w <= 80) weight = w;
-    }
-    // العمر والجنس إن وجد
-    const aM = rest.match(/\b(\d{1,2}\s*[HFMGChfmgc])\b/);
-    if (aM) ageSex = aM[1].replace(/\s+/g, '');
-
-    // استخراج الاسم:
-    // أولاً: أحرف كبيرة متتالية
-    let nm = rest.match(/^([A-ZÀ-Ý][A-ZÀ-Ý'\-]+(?:\s+[A-ZÀ-Ý][A-ZÀ-Ý'\-]+){0,3})/);
-    if (nm && isValidHorseName(nm[1])) {
-      name = nm[1].trim();
-    } else {
-      // ثانياً: Title Case
-      nm = rest.match(/^([A-ZÀ-Ý][a-zà-ÿ'\-]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ'\-]+){0,3})/);
-      if (nm && isValidHorseName(nm[1])) {
-        name = nm[1].trim();
-      }
-    }
-
-    if (name) {
-      tryAdd(num, name, weight, formStr, ageSex, line);
-    }
-  }
-
-  // التحقق من التسلسل (1..N)
-  let horses = [...byNum.values()].sort((a, b) => a.num - b.num);
-  // إذا وجدنا أرقامًا عشوائية قليلة، نفضل التي تبدأ من 1 أو متسلسلة
-  const hasOne = horses.some(h => h.num === 1);
-  if (hasOne && horses.length >= 2) {
-    horses = horses.filter(h => h.num >= 1 && h.num <= Math.max(14, horses.length + 4));
-  }
-  return horses;
-}
-
-/* ================= تعبئة إحصائيات كل حصان ================= */
-function enrichHorses(horses, raceBody) {
-  horses.forEach(h => {
-    const nameEsc = h.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 14);
-    const cardRe = new RegExp(
-      `\\b${h.num}[\\.\\)]?\\s*${nameEsc}[\\s\\S]{0,2200}?(?:\\n\\s*${h.num + 1}[\\.\\)]?\\s+[A-ZÀ-Ý]|$)`, 'i'
-    );
-    const cm = raceBody.match(cardRe);
-    const c = cm ? cm[0] : raceBody;
-
-    // API
-    const apiM = c.match(/API\s*[:\-]?\s*([\d\.]+)/i);
-    if (apiM) h.api = parseFloat(apiM[1]);
-
-    // PM12 / Gains
-    const pmM = c.match(/(?:12mPM\/s|PM\/s|12m|Gains)[\s\S]{0,60}?(?:[$€]|DH)?\s*([\d\s]{3,10})(?:[.,](\d+))?/i);
-    if (pmM) {
-      h.pm12 = parseInt(pmM[1].replace(/\s/g, ''), 10) || 0;
-      if (!h.api && pmM[2]) h.api = parseFloat('0.' + pmM[2]) || 0;
-    }
-
-    // J/T
-    const jtM = c.match(/J\/T\s*[:\-]?\s*[\d\-]+\s*(\d+)%/i);
-    if (jtM) h.jt = parseInt(jtM[1], 10);
-
-    // Cote / Odds
-    const oddM = c.match(/(?:Cote|Rapport)\s*[:\-]?\s*(\d{1,2}(?:[.,]\d)?)\s*(?:\/\s*1)?/i);
-    if (oddM) h.odds = parseFloat(oddM[1].replace(',', '.'));
-
-    // Déferré / Bare Foot
-    if (/Bare\s*Foot|Déferré|D4|DP|DA/i.test(c)) h.bf = true;
-
-    // Musique تروت (1a 2a Da 3a) أو فورم غالوب (1p2p3)
-    const trotMusicM = c.match(/\b((?:[0-9DdAaTtRr][am])(?:\s+[0-9DdAaTtRr][am]){2,})\b/);
-    if (trotMusicM) {
-      h.formStr = trotMusicM[1];
-    } else if (!h.formStr) {
-      const galopFormM = c.match(/\b([0-9xXpPfFrR]{3,8})\b/);
-      if (galopFormM) h.formStr = galopFormM[1];
-    }
-  });
-  return horses;
-}
-
-function extractHorses(raceBody) {
-  let h1 = enrichHorses(extractHorsesFromText(raceBody), raceBody);
-  if (h1.length >= 2) return h1;
-  // جرب النص الخام إن كان أفضل
-  let h2 = enrichHorses(extractHorsesFromText(lastExtractedRaw), raceBody);
-  return h2.length > h1.length ? h2 : h1;
-}
-
-/* ================= معادلة التوقعات ================= */
-function computeFormScore(formStr) {
-  if (!formStr) return 35; // محايد
-  const tokens = formStr.match(/[0-9DdAaTtRr][am]|[0-9xXpPfFrR]/g) || [formStr];
-  let score = 0;
-  tokens.slice(0, 6).forEach((t, idx) => {
-    const weight = idx < 5 ? (5 - idx) * 2 : 1; // آخر النتائج أهم
-    if (/^1/.test(t)) score += 25 * weight;
-    else if (/^[23]/.test(t)) score += 12 * weight;
-    else if (/^[45]/.test(t)) score += 4 * weight;
-    else if (/^[Dd0]/.test(t)) score -= 5 * weight;
-  });
-  return Math.max(0, Math.min(100, 40 + score / 3));
-}
-
-function computeScores(horses) {
-  const maxApi = Math.max(...horses.map(h => h.api), 0.01);
-  const maxPm = Math.max(...horses.map(h => h.pm12), 1);
-  const maxJt = Math.max(...horses.map(h => h.jt), 1);
-  const weights = horses.map(x => x.weight).filter(w => w >= 45 && w <= 80);
-  const minW = weights.length ? Math.min(...weights) : 0;
-  const maxW = weights.length ? Math.max(...weights) : 60;
-
-  const hasApi = horses.some(h => h.api > 0);
-  const hasPm = horses.some(h => h.pm12 > 0);
-  const hasJt = horses.some(h => h.jt > 0);
-
-  horses.forEach(h => {
-    h.normApi = (h.api / maxApi) * 100;
-    h.normPm = (Math.log1p(h.pm12) / Math.log1p(maxPm)) * 100;
-    h.normJt = (h.jt / maxJt) * 100;
-    h.formScore = computeFormScore(h.formStr);
-    h.bfBonus = h.bf ? 12 : 0;
-    h.normWeight = weights.length
-      ? ((maxW - (h.weight || maxW)) / (maxW - minW || 1)) * 100
-      : 50;
-
-    // مكافأة الجوكي/المدرب إذا كانت النسبة عالية
-    const jtBonus = h.jt >= 15 ? 10 : (h.jt >= 10 ? 5 : 0);
-
-    let score;
-    if (hasApi && hasPm) {
-      score = h.normApi * 0.30 + h.normPm * 0.25 + h.normJt * 0.15 +
-              h.formScore * 0.15 + h.normWeight * 0.10 + h.bfBonus + jtBonus;
-    } else if (hasPm || hasJt) {
-      score = h.formScore * 0.35 + h.normPm * 0.25 + h.normJt * 0.20 +
-              h.normWeight * 0.10 + h.bfBonus + jtBonus;
-    } else {
-      // تروت بدون API/PM12: نعتمد على الفورم بشكل أساسي
-      score = h.formScore * 0.70 + h.normWeight * 0.15 + h.bfBonus;
-    }
-    h.score = Math.round(score);
-  });
-
-  return horses.sort((a, b) => b.score - a.score);
-}
-
-/* ================= تحميل PDF ================= */
-async function loadPDF(ev) {
-  const file = ev.target.files[0];
-  if (!file) return;
-  const out = document.getElementById('out');
-  if (typeof pdfjsLib === 'undefined') {
-    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ pdf.js لم يُحمّل. تحقق من الإنترنت.</div>';
-    return;
-  }
-  out.innerHTML = '<div class="res-card">⏳ جاري استخراج النص من PDF...</div>';
-  try {
-    const buf = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
-    const { layoutText, rawText } = await extractBothTexts(pdf);
-    lastExtractedLayout = layoutText;
-    lastExtractedRaw = rawText;
-    buildRaces(layoutText);
-  } catch (e) {
-    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ خطأ في قراءة PDF: ' + e.message + '</div>';
-  }
-}
-
-function buildRaces(text) {
-  const out = document.getElementById('out');
-  const sel = document.getElementById('raceSel');
-  racesData = detectRaces(text);
-  if (racesData.length === 0) {
-    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ لم يتم العثور على سباقات. اضغط زر التشخيص لرؤية النص.</div>';
-    sel.style.display = 'none';
-    return;
-  }
-  sel.innerHTML = '';
-  racesData.forEach((r, i) => {
-    const opt = document.createElement('option');
-    opt.value = i;
-    opt.innerText = r.title;
-    sel.appendChild(opt);
-  });
-  sel.style.display = 'block';
-  analyzeSelected();
-}
-
-/* ================= التحليل والعرض ================= */
-function analyzeSelected() {
-  const idx = parseInt(document.getElementById('raceSel').value) || 0;
-  const body = racesData[idx].body;
-  const out = document.getElementById('out');
-
-  const horses = extractHorses(body);
-  if (horses.length < 2) {
-    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ تعذر استخراج جدول الخيول من هذا السباق.<br><small>اضغط زر التشخيص لعرض النص المستخرج.</small></div>';
-    return;
-  }
-
-  const ranked = computeScores(horses);
-  const h1 = ranked[0], h2 = ranked[1], h3 = ranked[2];
-
-  let html = `<div class="res-card">
-    <div style="color:#38bdf8;font-weight:bold">📡 المشاركون: ${ranked.length} حصان</div>
-    <div style="font-size:17px;margin:8px 0;color:#fbbf24">
-      🎯 ثنائي Couplé Placé: <b>( ${h1.num} - ${h2.num} )</b>${h3 ? ` (احتياط: ${h3.num})` : ''}
-    </div>`;
-
-  ranked.slice(0, 6).forEach((h, i) => {
-    const tags = [];
-    if (h.api >= 3.5) tags.push(`<span class="badge b-gold">🔥 API ${h.api}</span>`);
-    if (h.jt >= 15) tags.push(`<span class="badge b-green">🤝 J/T ${h.jt}%</span>`);
-    if (h.bf) tags.push(`<span class="badge b-green">👟 حافي/ديفيري</span>`);
-    if (h.formScore >= 65) tags.push(`<span class="badge b-gold">🏆 فورم قوي</span>`);
-    if (h.formStr) tags.push(`<span class="badge b-red">🎵 ${h.formStr.slice(0,14)}</span>`);
-
-    html += `<div style="border-top:1px solid #334155;padding:6px 0">
-      <b>#${i + 1} | رقم ${h.num} - ${h.name}</b>
-      <span style="color:#94a3b8;font-size:11px">
-        (نقاط: ${h.score}${h.api ? ' | API: '+h.api : ''}${h.pm12 ? ' | PM12: '+h.pm12 : ''}${h.jt ? ' | J/T: '+h.jt+'%' : ''}${h.weight ? ' | '+h.weight+'kg' : ''})
-      </span><br>${tags.join(' ')}
-    </div>`;
-  });
-
-  out.innerHTML = html + '</div>';
-}
-
-/* ================= التشخيص ================= */
-function showRaw() {
-  const idx = parseInt(document.getElementById('raceSel').value) || 0;
-  const body = racesData[idx] ? racesData[idx].body : (lastExtractedLayout || '');
-  const out = document.getElementById('out');
-  out.innerHTML = `<div class="res-card">
-    <b>🔍 النص المستخرج للسباق المحدد (أول 2500 حرف):</b>
-    <div class="rawbox">${body.slice(0, 2500).replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
-  </div>`;
-}
-</script>
-</body>
-</html>
+  if (/(RACE|COURSE|PRIX|REUNION|RÉUNION|ARRIVEE|ARRIVÉE|DEPART|DÉPART|PARTANTS|CHEVAL|JOCKEY|DRIVER|ENTRAINEUR|ENTRAÎNEUR|DISTANCE|GAINS|COTE|MUSIQUE|PERF|LIFE|RDATE|HARNESS|AUTOSTART)/i.test(n)) return false;
+  if (/^(Laval|Cabourg|La Capelle|Vincennes|Deauville|Chantilly|Casablanca|Rabat|Marrakech|
