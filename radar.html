@@ -1,3 +1,299 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MASTER SYNDICATE v7.2 PDF PRO</title>
+<style>
+body{background:#0b0f19;color:#f1f5f9;font-family:sans-serif;margin:0;padding:10px}
+.box{background:#151c2c;border:1px solid #2a354d;border-radius:12px;padding:10px;margin-bottom:10px}
+h1{font-size:17px;text-align:center;color:#fbbf24;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;text-align:center}
+.stat{background:#1e293b;padding:8px;border-radius:8px}
+.val{font-size:15px;font-weight:bold;color:#38bdf8}
+.lbl{font-size:10px;color:#94a3b8;margin-top:3px}
+.bet-card{background:#291d0e;border:1px solid #f59e0b;border-radius:10px;padding:8px;text-align:center;margin:8px 0}
+.bet-amt{font-size:22px;font-weight:bold;color:#fff;margin-top:2px}
+.btns{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+button,select{border:none;border-radius:8px;padding:12px 6px;font-weight:bold;font-size:13px;cursor:pointer}
+.btn-win{background:#10b981;color:#052e16}.btn-loss{background:#f87171;color:#450a0a}.btn-rst{background:#64748b;color:#fff}
+.btn-pdf{background:#8b5cf6;color:#fff;width:100%;font-size:15px}
+.btn-diag{background:#334155;color:#fbbf24;width:100%;font-size:12px;margin-top:6px}
+select{background:#1e293b;color:#fbbf24;width:100%;margin-top:8px;border:1px solid #fbbf24}
+.res-card{background:#1e293b;border-right:4px solid #fbbf24;padding:10px;border-radius:8px;margin-top:10px}
+.badge{display:inline-block;padding:2px 6px;border-radius:4px;font-size:11px;font-weight:bold;margin:2px}
+.b-gold{background:#fbbf24;color:#000}.b-green{background:#10b981;color:#000}.b-red{background:#ef4444;color:#fff}
+#status{font-size:11px;text-align:center;color:#94a3b8;margin-bottom:6px}
+.rawbox{background:#0f172a;color:#cbd5e1;font-size:11px;white-space:pre-wrap;max-height:220px;overflow:auto;padding:8px;border-radius:8px;direction:ltr;text-align:left;margin-top:8px}
+textarea{width:100%;box-sizing:border-box;background:#1e293b;color:#f1f5f9;border:1px solid #475569;border-radius:8px;padding:8px;font-size:12px;min-height:70px}
+</style>
+</head>
+<body>
+<h1>👑 MASTER SYNDICATE v7.2 (PDF PRO)</h1>
+<div id="status">⏳ جاري تحميل محرك PDF...</div>
+
+<div class="box">
+  <div class="grid">
+    <div class="stat"><div class="val" id="st-cap">DH 3000</div><div class="lbl">رأس المال</div></div>
+    <div class="stat"><div class="val" id="st-prof">DH 0</div><div class="lbl">الربح (الهدف 450)</div></div>
+    <div class="stat"><div class="val" id="st-stg">8 / 1</div><div class="lbl">المرحلة</div></div>
+  </div>
+  <div class="bet-card">
+    <div style="font-size:11px;color:#fbbf24">🔥 الرهان المعتمد (Couplé Placé):</div>
+    <div class="bet-amt" id="st-bet">DH 12</div>
+  </div>
+  <div class="btns">
+    <button class="btn-win" onclick="rec(true)">✅ ربح</button>
+    <button class="btn-loss" onclick="rec(false)">❌ خسارة</button>
+    <button class="btn-rst" onclick="rst()">تصفير</button>
+  </div>
+</div>
+
+<div class="box">
+  <input type="file" id="pdfFile" accept="application/pdf" style="display:none" onchange="loadPDF(event)">
+  <button class="btn-pdf" onclick="document.getElementById('pdfFile').click()">📄 اختر ملف PDF (Racing & Sports)</button>
+  <select id="raceSel" style="display:none" onchange="analyzeSelected()"></select>
+  <button class="btn-diag" onclick="showRaw()">🔍 عرض النص المستخرج (تشخيص)</button>
+</div>
+
+<div id="out"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+/* ================= الحالة ================= */
+const STG = [12, 24, 48, 96, 180, 336, 624, 1152];
+let st = JSON.parse(localStorage.getItem('ms_v5')) || {cap: 3000, prof: 0, idx: 0};
+let racesData = [];
+let lastExtractedText = '';
+
+function ui() {
+  localStorage.setItem('ms_v5', JSON.stringify(st));
+  document.getElementById('st-cap').innerText = 'DH ' + st.cap;
+  document.getElementById('st-prof').innerText = 'DH ' + st.prof;
+  document.getElementById('st-stg').innerText = '8 / ' + (st.idx + 1);
+  document.getElementById('st-bet').innerText = 'DH ' + STG[st.idx];
+}
+function rec(w) {
+  let b = STG[st.idx];
+  if (w) {
+    let g = parseFloat(prompt('مبلغ الربح الإجمالي من SOREC (DH):', b * 3));
+    if (!g || isNaN(g)) return;
+    let n = Math.round(g - b);
+    st.cap += n; st.prof += n; st.idx = 0;
+  } else {
+    st.cap -= b; st.prof -= b;
+    st.idx = st.idx < 7 ? st.idx + 1 : 0;
+  }
+  ui();
+}
+function rst() {
+  if (confirm('تصفير إلى 3000 DH؟')) { st = {cap: 3000, prof: 0, idx: 0}; ui(); }
+}
+ui();
+
+/* ================= تهيئة pdf.js ================= */
+const statusEl = document.getElementById('status');
+function initPdfJs() {
+  if (typeof pdfjsLib === 'undefined') {
+    statusEl.innerText = '❌ فشل تحميل pdf.js — تحقق من الإنترنت ثم أعد فتح الصفحة';
+    statusEl.style.color = '#ef4444';
+    return;
+  }
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  statusEl.innerText = '✅ محرك PDF جاهز — اختر ملف السباق';
+  statusEl.style.color = '#10b981';
+}
+window.addEventListener('load', initPdfJs);
+
+/* ================= استخراج النص من PDF ================= */
+async function extractTextPreserveLayout(pdf) {
+  let fullText = '';
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const tc = await page.getTextContent();
+    const items = tc.items
+      .filter(it => it.str && it.str.trim() !== '')
+      .map(it => ({ str: it.str, x: it.transform[4], y: it.transform[5] }))
+      .sort((a, b) => b.y - a.y || a.x - b.x);
+
+    const lines = [];
+    let curLine = [], curY = null;
+    for (const item of items) {
+      if (curY === null || Math.abs(item.y - curY) < 3) {
+        curLine.push(item);
+        curY = curY === null ? item.y : curY;
+      } else {
+        lines.push(curLine);
+        curLine = [item];
+        curY = item.y;
+      }
+    }
+    if (curLine.length) lines.push(curLine);
+
+    const lineTexts = lines.map(line => {
+      line.sort((a, b) => a.x - b.x);
+      return line.map(it => it.str).join(' ').replace(/\s+/g, ' ').trim();
+    });
+    fullText += '\n' + lineTexts.join('\n');
+  }
+  return fullText;
+}
+
+/* ================= كشف السباقات ================= */
+function detectRaces(text) {
+  const patterns = [
+    /(?:^|\n)\s*Race\s+No\.?\s*[:.]?\s*(\d+)/gim,
+    /(?:^|\n)\s*RACE\s+(\d+)/gim,
+    /(?:^|\n)\s*Course\s+(\d+)/gim,
+    /(?:^|\n)\s*(\d{1,2})\s*[èe]me\s+course/gi,
+    /(?:^|\n)\s*C(\d+)\s*[-–]/gim,
+    /(?:^|\n)\s*Prix\s+[^\n]{2,80}/gim
+  ];
+  for (const re of patterns) {
+    const matches = [...text.matchAll(re)];
+    if (matches.length >= 2) {
+      const chunks = [];
+      for (let i = 0; i < matches.length; i++) {
+        const start = matches[i].index;
+        const end = i + 1 < matches.length ? matches[i + 1].index : text.length;
+        const num = matches[i][1] || String(i + 1);
+        chunks.push({
+          title: `السباق ${num}` + (matches[i][0].includes('Prix') ? ' - ' + matches[i][0].trim().slice(0, 35) : ''),
+          body: text.slice(start, end)
+        });
+      }
+      return chunks;
+    }
+  }
+  if (text.trim().length > 100) return [{ title: 'الملف كامل', body: text }];
+  return [];
+}
+
+/* ================= استخراج الخيول ================= */
+function extractHorses(raceBody) {
+  const horses = [];
+  const rowPatterns = [
+    /\b(\d{1,2})\.\s*([0-9xXpPfFrR\-]{2,8})\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'\-\s]{2,30}?)\s+(\d{1,2}[fmgch])\s+([\d\.]+)\s*kg/gi,
+    /\b(\d{1,2})\.\s+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'\-\s]{2,30}?)\s+(\d{1,2}[fmgch])\s+([\d\.]+)\s*kg/gi,
+    /\b(\d{1,2})\s+([A-ZÀ-Ý][A-ZÀ-Ý\s\-']{3,30})\s+(\d{1,2})\s*kg/gi,
+    /\b(\d{1,2})\s*[-–.]?\s*([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9'\-\s]{2,28})\s+(\d{2}(?:\.\d)?)\s*(?:kg)?/gi
+  ];
+
+  for (const re of rowPatterns) {
+    let m;
+    while ((m = re.exec(raceBody)) !== null) {
+      const num = parseInt(m[1], 10);
+      const name = (m[2] || m[3] || '').trim();
+      if (!num || !name || num < 1 || num > 30) continue;
+      if (horses.some(h => h.num === num)) continue;
+      const wStr = (m[3] || m[4] || '');
+      const weight = parseFloat(wStr.replace(/[^\d.]/g, '')) || 0;
+      horses.push({ num, name, weight, api: 0, pm12: 0, jt: 0, ff: '', bf: false });
+    }
+    if (horses.length >= 2) break;
+  }
+
+  horses.forEach(h => {
+    const nameEsc = h.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').slice(0, 10);
+    const cardRe = new RegExp(
+      `\\b${h.num}\\.?\\s*${nameEsc}[\\s\\S]{0,2200}?(?:\\b${h.num + 1}\\.?\\s+[A-Za-zÀ-ÿ]|$)`, 'i'
+    );
+    const cm = raceBody.match(cardRe);
+    if (!cm) return;
+    const c = cm[0];
+    let apiM = c.match(/API\s*[:\-]?\s*([\d\.]+)/i);
+    if (apiM) h.api = parseFloat(apiM[1]);
+    let pmM = c.match(/(?:12mPM\/s|PM\/s|12m)\s*[\s\S]{0,80}?\$?([\d,]+)\s+([\d\.]+)/i);
+    if (pmM) {
+      h.pm12 = parseInt(pmM[1].replace(/,/g, ''), 10);
+      if (!h.api) h.api = parseFloat(pmM[2]);
+    }
+    let jtM = c.match(/J\/T\s*[:\-]?\s*[\d\-]+\s*(\d+)%/i);
+    if (jtM) h.jt = parseInt(jtM[1], 10);
+    if (/Bare\s*Foot|B\.?F\.?/i.test(c)) h.bf = true;
+    const ffM = c.match(/\b([0-9xXpPfFrR]{3,8})\b/);
+    if (ffM) h.ff = ffM[1];
+  });
+
+  return horses;
+}
+
+/* ================= معادلة التوقعات ================= */
+function computeScores(horses) {
+  const maxApi = Math.max(...horses.map(h => h.api), 0.01);
+  const maxPm = Math.max(...horses.map(h => h.pm12), 1);
+  const maxJt = Math.max(...horses.map(h => h.jt), 1);
+  const weights = horses.map(x => x.weight).filter(w => w > 0);
+  const minW = weights.length ? Math.min(...weights) : 0;
+  const maxW = weights.length ? Math.max(...weights) : 60;
+
+  horses.forEach(h => {
+    h.normApi = (h.api / maxApi) * 100;
+    h.normPm = (h.pm12 / maxPm) * 100;
+    h.normJt = (h.jt / maxJt) * 100;
+
+    const last = h.ff.slice(-5);
+    const wins = (last.match(/1/g) || []).length;
+    const places = (last.match(/[23]/g) || []).length;
+    h.formScore = wins * 20 + places * 8;
+
+    h.bfBonus = h.bf ? 15 : 0;
+    h.normWeight = weights.length ? ((maxW - h.weight) / (maxW - minW || 1)) * 100 : 50;
+
+    h.score = Math.round(
+      h.normApi * 0.30 +
+      h.normPm * 0.25 +
+      h.normJt * 0.20 +
+      h.formScore * 0.15 +
+      h.normWeight * 0.10 +
+      h.bfBonus
+    );
+  });
+
+  return horses.sort((a, b) => b.score - a.score);
+}
+
+/* ================= تحميل PDF ================= */
+async function loadPDF(ev) {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const out = document.getElementById('out');
+  if (typeof pdfjsLib === 'undefined') {
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ pdf.js لم يُحمّل. تحقق من الإنترنت.</div>';
+    return;
+  }
+  out.innerHTML = '<div class="res-card">⏳ جاري استخراج النص من PDF...</div>';
+  try {
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+    lastExtractedText = await extractTextPreserveLayout(pdf);
+    buildRaces(lastExtractedText);
+  } catch (e) {
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ خطأ في قراءة PDF: ' + e.message + '</div>';
+  }
+}
+
+function buildRaces(text) {
+  const out = document.getElementById('out');
+  const sel = document.getElementById('raceSel');
+  racesData = detectRaces(text);
+  if (racesData.length === 0) {
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ لم يتم العثور على سباقات. اضغط زر التشخيص لرؤية النص.</div>';
+    sel.style.display = 'none';
+    return;
+  }
+  sel.innerHTML = '';
+  racesData.forEach((r, i) => {
+    const opt = document.createElement('option');
+    opt.value = i; opt.innerText = r.title;
+    sel.appendChild(opt);
+  });
+  sel.style.display = 'block';
+  analyzeSelected();
+}
+
+/* ================= التحليل والعرض ================= */
 function analyzeSelected() {
   const idx = parseInt(document.getElementById('raceSel').value) || 0;
   const body = racesData[idx].body;
@@ -5,7 +301,7 @@ function analyzeSelected() {
 
   const horses = extractHorses(body);
   if (horses.length < 2) {
-    out.innerHTML = '<div class="res-card">❌ تعذر استخراج جدول الخيول من هذا السباق.</div>';
+    out.innerHTML = '<div class="res-card" style="border-color:#ef4444">❌ تعذر استخراج جدول الخيول من هذا السباق.<br><small>اضغط زر التشخيص لعرض النص المستخرج.</small></div>';
     return;
   }
 
@@ -15,24 +311,33 @@ function analyzeSelected() {
   let html = `<div class="res-card">
     <div style="color:#38bdf8;font-weight:bold">📡 المشاركون: ${ranked.length} حصان</div>
     <div style="font-size:17px;margin:8px 0;color:#fbbf24">
-      🎯 ثنائي Couplé Placé: <b>( ${h1.num} - ${h2.num} )</b>
-      ${h3 ? ` (احتياط: ${h3.num})` : ''}
+      🎯 ثنائي Couplé Placé: <b>( ${h1.num} - ${h2.num} )</b>${h3 ? ` (احتياط: ${h3.num})` : ''}
     </div>`;
 
-  ranked.slice(0, 3).forEach((h, i) => {
+  ranked.slice(0, 5).forEach((h, i) => {
     const tags = [];
     if (h.api >= 3.5) tags.push(`<span class="badge b-gold">🔥 API ${h.api}</span>`);
     if (h.jt >= 15) tags.push(`<span class="badge b-green">🤝 J/T ${h.jt}%</span>`);
     if (h.bf) tags.push(`<span class="badge b-green">👟 حافي</span>`);
     if (h.formScore >= 40) tags.push(`<span class="badge b-gold">🏆 فورم قوي</span>`);
-
     html += `<div style="border-top:1px solid #334155;padding:6px 0">
       <b>#${i + 1} | رقم ${h.num} - ${h.name}</b>
-      <span style="color:#94a3b8;font-size:11px">
-        (API: ${h.api || '—'} | PM12: ${h.pm12 || '—'} | J/T: ${h.jt || '—'}% | وزن: ${h.weight}kg)
-      </span><br>${tags.join(' ')}
+      <span style="color:#94a3b8;font-size:11px">(API: ${h.api || '—'} | PM12: ${h.pm12 || '—'} | J/T: ${h.jt || '—'}% | وزن: ${h.weight}kg | نقاط: ${h.score})</span><br>${tags.join(' ')}
     </div>`;
   });
 
   out.innerHTML = html + '</div>';
 }
+
+/* ================= التشخيص ================= */
+function showRaw() {
+  const out = document.getElementById('out');
+  const txt = lastExtractedText || '(لم يتم استخراج نص بعد — اختر ملف PDF أولاً)';
+  out.innerHTML = `<div class="res-card">
+    <b>🔍 النص الخام المستخرج (أول 3000 حرف):</b>
+    <div class="rawbox">${txt.slice(0, 3000).replace(/</g, '&lt;').replace(/>/g, '&gt;')}</div>
+  </div>`;
+}
+</script>
+</body>
+</html>
