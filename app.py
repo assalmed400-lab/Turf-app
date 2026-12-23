@@ -3,12 +3,11 @@ import pandas as pd
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="Turf-App Radar", page_icon="🐎", layout="centered")
+st.set_page_config(page_title="كاسر المنطق - Anti-Logic Radar", page_icon="⚡", layout="centered")
 
-st.title("🐎 كاشف الأسرار - Turf-App Pro")
-st.caption("تحليل تلقائي للحدوة (D4/DA)، التوقيت الكيلومتري، وتناغم الجوكي والمدرب")
+st.title("⚡ كاسر المنطق - صائد المفاجآت")
+st.caption("استبعاد المرشحين التقليديين والبحث عن الخيول المموهة ذات الأسعار المرتفعة")
 
-# بناء الرابط برمجياً لمنع اختصاره
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
 
@@ -20,7 +19,7 @@ def fetch_reunions(date_str):
         res = requests.get(url, headers=headers, timeout=10)
         if res.status_code == 200:
             return res.json().get("programme", {}).get("reunions", []), None
-        return [], f"رمز الاستجابة من الخادم: {res.status_code}"
+        return [], f"رمز الاستجابة: {res.status_code}"
     except Exception as e:
         return [], str(e)
 
@@ -66,7 +65,7 @@ reunions, error_msg = fetch_reunions(date_formatted)
 if not reunions:
     st.warning("لم يتم سحب السباقات تلقائياً لهذا التاريخ.")
     if error_msg:
-        st.caption(f"التفاصيل التقنية: {error_msg}")
+        st.caption(f"التفاصيل: {error_msg}")
 else:
     reunion_options = {
         f"R{r.get('numOfficiel')} - {r.get('hippodrome', {}).get('libelleCourt', '')}": (
@@ -94,8 +93,8 @@ else:
         or "AUTOSTART" in str(selected_c.get("libelle", "")).upper()
     )
 
-    if st.button("🚀 فحص الإشارات واستخراج الرقمين", use_container_width=True):
-        with st.spinner("جاري تحليل الحدوة والتوقيت والاحتمالات..."):
+    if st.button("⚡ كشف الخيول ضد المنطق", use_container_width=True):
+        with st.spinner("جاري عكس المعادلة وصيد المفاجآت..."):
             participants = fetch_participants(date_formatted, r_num, c_num)
 
         if not participants:
@@ -111,16 +110,7 @@ else:
                 if isinstance(p.get("reductionKilometrique"), (int, float))
                 and p.get("reductionKilometrique") > 0
             ])
-            top_chronos = chronos[:3]
-
-            gains = sorted(
-                [
-                    p.get("gainsParticipant", {}).get("gainsCarriere", 0)
-                    for p in active_horses
-                ],
-                reverse=True,
-            )
-            top_gain = gains[0] if gains else 0
+            top_chronos = chronos[:5]
 
             rows = []
             for p in active_horses:
@@ -132,46 +122,47 @@ else:
                 cote = p.get("dernierRapportDirect", {}).get("rapport", 99.0)
                 def_code = parse_deferrage(p.get("deferrage", ""))
                 chrono_ms = p.get("reductionKilometrique", 0)
-                gain_carriere = p.get("gainsParticipant", {}).get(
-                    "gainsCarriere", 0
-                )
+                poids = p.get("handicapPoids", 0)
 
-                score = 0
+                anti_score = 0
                 signals = []
 
-                if def_code == "D4":
-                    score += 25
-                    signals.append("D4")
-                elif def_code in ["DA", "DP"]:
-                    score += 15
-                    signals.append(def_code)
-                elif def_code in ["P4", "PA", "PP"]:
-                    score += 10
-                    signals.append(def_code)
+                if not isinstance(cote, (int, float)):
+                    continue
 
-                if chrono_ms in top_chronos:
-                    rank = top_chronos.index(chrono_ms) + 1
-                    pts = 30 if rank == 1 else (20 if rank == 2 else 10)
-                    score += pts
-                    signals.append(f"SPD-{rank}")
+                # 1. معاقبة المنطق الجماهيري (استبعاد المفضلين)
+                if cote < 6.5:
+                    anti_score -= 50
+                    signals.append("مفضل-مرفوض")
+                elif 12.0 <= cote <= 42.0:
+                    anti_score += 35
+                    signals.append("سعر-مفاجأة")
+                elif 42.0 < cote <= 75.0:
+                    anti_score += 15
+                    signals.append("قنبلة-بعيدة")
 
-                if is_autostart and isinstance(num, int) and 1 <= num <= 9:
-                    score += 15
-                    signals.append("AUTO-1")
+                # 2. التمويه في الموسيقى (نتائج أخيرة سيئة تخدع الجمهور)
+                recent_form = [c for c in musique if c.isdigit()][:2]
+                if recent_form and all(pos in ["0", "7", "8", "9"] for pos in recent_form):
+                    anti_score += 25
+                    signals.append("موسيقى-مموهة")
+                elif recent_form and "1" in recent_form:
+                    anti_score -= 20  # فائز مؤخراً = مكشوف للجمهور
 
-                if top_gain > 0 and gain_carriere == top_gain:
-                    score += 15
-                    signals.append("TOP-GAIN")
+                # 3. الدافع الخفي (حافي D4/DA رغم السعر المرتفع)
+                if def_code == "D4" and cote >= 10.0:
+                    anti_score += 30
+                    signals.append("فخ-D4")
+                elif def_code in ["DA", "DP"] and cote >= 10.0:
+                    anti_score += 20
+                    signals.append(f"فخ-{def_code}")
 
-                recent_form = [c for c in musique if c.isdigit()][:3]
-                for pos in recent_form:
-                    if pos == "1":
-                        score += 20
-                    elif pos == "2":
-                        score += 12
-                    elif pos == "3":
-                        score += 6
+                # 4. سرعة مدفونة (توقيت جيد رغم تجاهل الجمهور)
+                if chrono_ms in top_chronos and cote >= 10.0:
+                    anti_score += 25
+                    signals.append("سرعة-مخفية")
 
+                # 5. تناغم صامت (المدرب يقود حصانه المغمور أو نفس العائلة)
                 if (
                     jockey
                     and trainer
@@ -179,45 +170,44 @@ else:
                         jockey.split()[-1] == trainer.split()[-1]
                         or jockey == trainer
                     )
+                    and cote >= 10.0
                 ):
-                    score += 15
-                    signals.append("HARMONY")
+                    anti_score += 20
+                    signals.append("خطة-مدرب")
 
-                if isinstance(cote, (int, float)):
-                    if 3.5 <= cote <= 14.0:
-                        score += 20
-                        signals.append("VALUE")
-                    elif cote < 2.5:
-                        score -= 10
-                        signals.append("FAV-RISK")
+                # 6. ميزة الصف الثاني المخفي في Autostart (أرقام 10 إلى 14 بسعر عالٍ)
+                if is_autostart and isinstance(num, int) and 10 <= num <= 14 and cote >= 12.0:
+                    anti_score += 15
+                    signals.append("صف-ثاني-خفي")
 
                 rows.append({
                     "الرقم": num,
                     "الحصان": nom,
                     "الحدوة": def_code,
-                    "التوقيت": format_chrono(chrono_ms),
-                    "الإشارات": " | ".join(signals) if signals else "-",
+                    "الموسيقى": musique,
+                    "الإشارات العكسية": " | ".join(signals) if signals else "-",
                     "السعر": cote,
-                    "النقاط": score,
+                    "نقاط الكسر": anti_score,
                 })
 
-            df = pd.DataFrame(rows).sort_values(by="النقاط", ascending=False)
+            df = pd.DataFrame(rows).sort_values(by="نقاط الكسر", ascending=False)
 
-            st.subheader("🎯 القرار النهائي للسباق")
+            st.subheader("🎯 قرار كسر المنطق")
             if len(df) >= 2:
                 top_two = df.head(2)
                 num1 = int(top_two.iloc[0]["الرقم"])
                 num2 = int(top_two.iloc[1]["الرقم"])
-                score1 = top_two.iloc[0]["النقاط"]
-                score2 = top_two.iloc[1]["النقاط"]
+                score1 = top_two.iloc[0]["نقاط الكسر"]
+                score2 = top_two.iloc[1]["نقاط الكسر"]
 
-                if score1 >= 60 and score2 >= 45 and len(df) >= 8:
-                    st.success(f"✅ **العب (BET)** — الرقمان: **{num1} - {num2}**")
+                # نلعب فقط عندما يكون السباق مهيأً للانفجار (نقاط كسر عالية وعدد خيول كبير)
+                if score1 >= 65 and score2 >= 50 and len(df) >= 10:
+                    st.success(f"✅ **العب (BET)** — صيد المفاجأة: **{num1} - {num2}**")
                 else:
                     st.error(
-                        f"⛔ **لا تلعب (DO NOT BET)** — الإشارات غير كافية (أقرب رقمين: {num1} - {num2})"
+                        f"⛔ **لا تلعب (DO NOT BET)** — السباق منطقي جداً للمفضلين (أقرب كاسرين: {num1} - {num2})"
                     )
 
-            st.subheader("📊 جدول تحليل الإشارات")
+            st.subheader("📊 جدول كسر الترتيب")
             st.dataframe(df, use_container_width=True, hide_index=True)
 
