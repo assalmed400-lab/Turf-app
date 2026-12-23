@@ -8,22 +8,26 @@ st.set_page_config(page_title="Turf-App Radar", page_icon="🐎", layout="center
 st.title("🐎 كاشف الأسرار - Turf-App Pro")
 st.caption("تحليل تلقائي للحدوة (D4/DA)، التوقيت الكيلومتري، وتناغم الجوكي والمدرب")
 
+# بناء الرابط برمجياً لمنع اختصاره
+BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
+BASE_PATH = "/rest/client/61/programme/"
+
 
 def fetch_reunions(date_str):
-    url = f"https://pmu.fr{date_str}"
-    headers = {"User-Agent": "Mozilla/5.0"}
+    url = BASE_DOMAIN + BASE_PATH + date_str
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     try:
         res = requests.get(url, headers=headers, timeout=10)
         if res.status_code == 200:
-            return res.json().get("programme", {}).get("reunions", [])
-    except Exception:
-        return []
-    return []
+            return res.json().get("programme", {}).get("reunions", []), None
+        return [], f"رمز الاستجابة من الخادم: {res.status_code}"
+    except Exception as e:
+        return [], str(e)
 
 
 def fetch_participants(date_str, r_num, c_num):
-    url = f"https://pmu.fr{date_str}/R{r_num}/C{c_num}/participants"
-    headers = {"User-Agent": "Mozilla/5.0"}
+    url = f"{BASE_DOMAIN}{BASE_PATH}{date_str}/R{r_num}/C{c_num}/participants"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
     try:
         res = requests.get(url, headers=headers, timeout=10)
         if res.status_code == 200:
@@ -57,10 +61,12 @@ def parse_deferrage(def_raw):
 selected_date = st.date_input("اختر تاريخ السباق:", datetime.date.today())
 date_formatted = selected_date.strftime("%d%m%Y")
 
-reunions = fetch_reunions(date_formatted)
+reunions, error_msg = fetch_reunions(date_formatted)
 
 if not reunions:
-    st.warning("لا توجد سباقات متاحة حالياً لهذا التاريخ أو تعذر الاتصال.")
+    st.warning("لم يتم سحب السباقات تلقائياً لهذا التاريخ.")
+    if error_msg:
+        st.caption(f"التفاصيل التقنية: {error_msg}")
 else:
     reunion_options = {
         f"R{r.get('numOfficiel')} - {r.get('hippodrome', {}).get('libelleCourt', '')}": (
@@ -214,3 +220,4 @@ else:
 
             st.subheader("📊 جدول تحليل الإشارات")
             st.dataframe(df, use_container_width=True, hide_index=True)
+
