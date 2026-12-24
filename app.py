@@ -8,7 +8,7 @@ from sklearn.ensemble import RandomForestClassifier
 st.set_page_config(page_title="Turf-App AI Pro", page_icon="🧠", layout="centered")
 
 st.title("🧠 عقل المراهن المحترف - Turf-App AI")
-st.caption("التوقع بالذكاء الاصطناعي واكتشاف الخلل السعري (Expected Value)")
+st.caption("التوقع بالذكاء الاصطناعي وقوة المدربين والقيمة الرياضية الحقيقية")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
@@ -37,9 +37,9 @@ def train_ai_models():
             "PROTEGE_QUATRE": 1,
         }
 
+        # 1. نموذج الخبب
         df_trot = pd.read_csv("trot_history.csv")
         df_trot["cote_direct"] = pd.to_numeric(df_trot["cote_direct"], errors="coerce").fillna(50.0)
-        df_trot["smart_money_ratio"] = pd.to_numeric(df_trot["smart_money_ratio"], errors="coerce").fillna(1.0)
         df_trot["gains"] = pd.to_numeric(df_trot["gains"], errors="coerce").fillna(0)
         df_trot["nb_partants"] = pd.to_numeric(df_trot["nb_partants"], errors="coerce").fillna(12)
         df_trot["num"] = pd.to_numeric(df_trot["num"], errors="coerce").fillna(10)
@@ -47,28 +47,34 @@ def train_ai_models():
         df_trot["def_code"] = df_trot["deferrage"].map(def_map).fillna(0)
         df_trot["chrono"] = pd.to_numeric(df_trot["chrono"], errors="coerce").fillna(0)
 
-        trot_cols = ["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "def_code", "chrono"]
-        m_trot = RandomForestClassifier(n_estimators=200, max_depth=5, class_weight="balanced", random_state=42)
+        trot_trainer_stats = df_trot.groupby("trainer")["is_placed"].mean().to_dict()
+        df_trot["trainer_rate"] = df_trot["trainer"].map(trot_trainer_stats).fillna(0.20)
+
+        trot_cols = ["cote_direct", "gains", "nb_partants", "num", "form_score", "def_code", "chrono", "trainer_rate"]
+        m_trot = RandomForestClassifier(n_estimators=200, max_depth=5, random_state=42)
         m_trot.fit(df_trot[trot_cols], df_trot["is_placed"])
 
+        # 2. نموذج العدو
         df_galop = pd.read_csv("galop_history.csv")
         df_galop["cote_direct"] = pd.to_numeric(df_galop["cote_direct"], errors="coerce").fillna(50.0)
-        df_galop["smart_money_ratio"] = pd.to_numeric(df_galop["smart_money_ratio"], errors="coerce").fillna(1.0)
         df_galop["gains"] = pd.to_numeric(df_galop["gains"], errors="coerce").fillna(0)
         df_galop["nb_partants"] = pd.to_numeric(df_galop["nb_partants"], errors="coerce").fillna(12)
         df_galop["num"] = pd.to_numeric(df_galop["num"], errors="coerce").fillna(10)
         df_galop["form_score"] = df_galop["musique"].apply(parse_musique)
         df_galop["poids"] = pd.to_numeric(df_galop["poids"], errors="coerce").fillna(550)
 
-        galop_cols = ["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "poids"]
-        m_galop = RandomForestClassifier(n_estimators=200, max_depth=5, class_weight="balanced", random_state=42)
+        galop_trainer_stats = df_galop.groupby("trainer")["is_placed"].mean().to_dict()
+        df_galop["trainer_rate"] = df_galop["trainer"].map(galop_trainer_stats).fillna(0.20)
+
+        galop_cols = ["cote_direct", "gains", "nb_partants", "num", "form_score", "poids", "trainer_rate"]
+        m_galop = RandomForestClassifier(n_estimators=200, max_depth=5, random_state=42)
         m_galop.fit(df_galop[galop_cols], df_galop["is_placed"])
 
-        return m_trot, m_galop
+        return m_trot, m_galop, trot_trainer_stats, galop_trainer_stats
     except Exception:
-        return None, None
+        return None, None, {}, {}
 
-model_trot, model_galop = train_ai_models()
+model_trot, model_galop, trot_trainers, galop_trainers = train_ai_models()
 
 def fetch_reunions(date_str):
     url = BASE_DOMAIN + BASE_PATH + date_str
@@ -124,7 +130,7 @@ else:
     is_trot = discipline in ["ATTELE", "MONTE"]
 
     if st.button("🧠 تحليل السباق بعقل المحترفين", use_container_width=True):
-        with st.spinner("الذكاء الاصطناعي يحسب الاحتمالات الحقيقية والقيمة السعرية..."):
+        with st.spinner("الذكاء الاصطناعي يحسب الاحتمالات الحقيقية وقوة المدربين..."):
             participants = fetch_participants(date_formatted, r_num, c_num)
 
         if not participants:
@@ -142,48 +148,47 @@ else:
             for p in active_horses:
                 num = p.get("numPmu")
                 nom = p.get("nom", "")
+                trainer = p.get("entraineur", "")
                 musique = p.get("musique", "")
                 cote_direct = p.get("dernierRapportDirect", {}).get("rapport", 50.0)
-                cote_ref = p.get("rapportReference", {}).get("rapport", cote_direct)
 
                 if not isinstance(cote_direct, (int, float)) or cote_direct <= 0:
                     cote_direct = 50.0
-                if not isinstance(cote_ref, (int, float)) or cote_ref <= 0:
-                    cote_ref = cote_direct
 
-                smart_money = round(cote_ref / cote_direct, 3)
                 gains = p.get("gainsParticipant", {}).get("gainsCarriere", 0)
                 form_score = parse_musique(musique)
 
                 if is_trot:
                     def_code = def_map.get(p.get("deferrage", ""), 0)
                     chrono = p.get("reductionKilometrique", 0) or 0
+                    t_rate = trot_trainers.get(trainer, 0.20)
                     X_input = pd.DataFrame([[
-                        cote_direct, smart_money, gains, nb_partants, num, form_score, def_code, chrono
-                    ]], columns=["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "def_code", "chrono"])
+                        cote_direct, gains, nb_partants, num, form_score, def_code, chrono, t_rate
+                    ]], columns=["cote_direct", "gains", "nb_partants", "num", "form_score", "def_code", "chrono", "trainer_rate"])
                     ai_prob = model_trot.predict_proba(X_input)[0][1]
                 else:
                     poids = p.get("handicapPoids", 550) or 550
+                    t_rate = galop_trainers.get(trainer, 0.20)
                     X_input = pd.DataFrame([[
-                        cote_direct, smart_money, gains, nb_partants, num, form_score, poids
-                    ]], columns=["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "poids"])
+                        cote_direct, gains, nb_partants, num, form_score, poids, t_rate
+                    ]], columns=["cote_direct", "gains", "nb_partants", "num", "form_score", "poids", "trainer_rate"])
                     ai_prob = model_galop.predict_proba(X_input)[0][1]
 
-                # معادلة متوازنة لاحتمال السوق في الدخول (Placé)
-                market_place_prob = min(0.75, (1.0 / cote_direct) * 1.6)
-                edge = round((ai_prob - market_place_prob) * 100, 1)
+                # القيمة الرياضية الحقيقية للدخول (Expected Value for Placé)
+                estimated_place_odds = 1.0 + ((cote_direct - 1.0) * 0.28)
+                ev_value = round((ai_prob * estimated_place_odds) - 1.0, 2)
 
-                # استبعاد الخيول الفلكية المستحيلة (أكبر من 45) من التقييم العالي
-                cote_penalty = -30 if cote_direct > 45 else 0
-                pro_score = round((ai_prob * 100) + (edge * 0.8) + ((smart_money - 1.0) * 40) + cote_penalty, 1)
+                # استبعاد الخيول الفلكية الوهمية (أكبر من 25) من الصدارة
+                cote_filter = -0.5 if cote_direct > 25.0 else 0.0
+                pro_score = round((ai_prob * 100) + (ev_value * 25) + (cote_filter * 40), 1)
 
                 rows.append({
                     "الرقم": num,
                     "الحصان": nom,
                     "السعر": cote_direct,
-                    "المال الذكي": f"{smart_money}x",
+                    "كفاءة المدرب": f"{t_rate*100:.0f}%",
                     "احتمال AI": f"{ai_prob*100:.1f}%",
-                    "الخلل السعري (Edge)": f"{edge:+.1f}%",
+                    "القيمة (EV)": f"{ev_value:+.2f}",
                     "تقييم المحترف": pro_score,
                 })
 
@@ -194,14 +199,13 @@ else:
                 top_two = df.head(2)
                 num1 = int(top_two.iloc[0]["الرقم"])
                 num2 = int(top_two.iloc[1]["الرقم"])
-                score1 = top_two.iloc[0]["تقييم المحترف"]
-                edge1 = float(top_two.iloc[0]["الخلل السعري (Edge)"].replace("%", ""))
+                ev1 = float(top_two.iloc[0]["القيمة (EV)"])
+                ev2 = float(top_two.iloc[1]["القيمة (EV)"])
 
-                if edge1 > 5.0 and score1 >= 45 and len(df) >= 8:
+                if ev1 > 0.05 and ev2 > -0.10 and len(df) >= 7:
                     st.success(f"✅ **العب (VALUE BET)** — الرقمان: **{num1} - {num2}**")
                 else:
-                    st.error(f"⛔ **لا تلعب (NO EDGE)** — السوق غير ناضج بعد (أقرب رقمين: {num1} - {num2})")
+                    st.error(f"⛔ **لا تلعب (NO VALUE)** — السباق غير مربح رياضياً (أقرب رقمين: {num1} - {num2})")
 
             st.subheader("📊 لوحة تحليل القيمة والاحتمالات")
             st.dataframe(df, use_container_width=True, hide_index=True)
-
