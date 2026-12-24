@@ -26,8 +26,13 @@ def train_ai_models():
     try:
         def_map = {"DEFERRE_QUATRE": 3, "DEFERRE_ANTERIEURS": 2, "DEFERRE_POSTERIEURS": 2, "PROTEGE_QUATRE": 1}
         df_trot = pd.read_csv("trot_history.csv")
-        for c, f in [("cote_direct", 50.0), ("gains", 0), ("nb_partants", 12), ("num", 10), ("chrono", 0)]:
+        for c, f in [("cote_direct", 50.0), ("gains", 0), ("nb_partants", 12), ("num", 10)]:
             df_trot[c] = pd.to_numeric(df_trot[c], errors="coerce").fillna(f)
+        
+        df_trot["chrono"] = pd.to_numeric(df_trot["chrono"], errors="coerce").replace(0, float("nan"))
+        median_chrono = df_trot["chrono"].median()
+        df_trot["chrono"] = df_trot["chrono"].fillna(median_chrono)
+
         df_trot["form_score"] = df_trot["musique"].apply(parse_musique)
         df_trot["def_code"] = df_trot["deferrage"].map(def_map).fillna(0)
         df_trot["pair"] = df_trot["jockey"].astype(str) + "_" + df_trot["trainer"].astype(str)
@@ -50,7 +55,7 @@ def train_ai_models():
         galop_cols = ["cote_direct", "gains", "nb_partants", "num", "form_score", "poids", "trainer_rate", "jockey_rate", "pair_rate"]
         m_galop = RandomForestClassifier(n_estimators=250, max_depth=6, random_state=42).fit(df_galop[galop_cols], df_galop["is_placed"])
 
-        return m_trot, m_galop, (t_tr, t_jk, t_pr), (g_tr, g_jk, g_pr)
+        return m_trot, m_galop, (t_tr, t_jk, t_pr, median_chrono), (g_tr, g_jk, g_pr)
     except Exception:
         return None, None, None, None
 
@@ -102,8 +107,10 @@ else:
                 form_score = parse_musique(p.get("musique", ""))
 
                 if is_trot:
-                    t_tr, t_jk, t_pr = trot_stats
-                    X_in = pd.DataFrame([[cote, gains, nb_partants, num, form_score, def_map.get(p.get("deferrage", ""), 0), p.get("reductionKilometrique", 0) or 0, t_tr.get(trainer, 0.22), t_jk.get(jockey, 0.22), t_pr.get(pair, 0.22)]], columns=["cote_direct", "gains", "nb_partants", "num", "form_score", "def_code", "chrono", "trainer_rate", "jockey_rate", "pair_rate"])
+                    t_tr, t_jk, t_pr, med_chrono = trot_stats
+                    raw_chrono = p.get("reductionKilometrique", 0)
+                    chrono_val = raw_chrono if isinstance(raw_chrono, (int, float)) and raw_chrono > 0 else med_chrono
+                    X_in = pd.DataFrame([[cote, gains, nb_partants, num, form_score, def_map.get(p.get("deferrage", ""), 0), chrono_val, t_tr.get(trainer, 0.22), t_jk.get(jockey, 0.22), t_pr.get(pair, 0.22)]], columns=["cote_direct", "gains", "nb_partants", "num", "form_score", "def_code", "chrono", "trainer_rate", "jockey_rate", "pair_rate"])
                     ai_prob = model_trot.predict_proba(X_in)[0][1]
                     pr_r = t_pr.get(pair, 0.22)
                 else:
