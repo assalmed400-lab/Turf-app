@@ -37,7 +37,6 @@ def train_ai_models():
             "PROTEGE_QUATRE": 1,
         }
 
-        # 1. تدريب نموذج الخبب
         df_trot = pd.read_csv("trot_history.csv")
         df_trot["cote_direct"] = pd.to_numeric(df_trot["cote_direct"], errors="coerce").fillna(50.0)
         df_trot["smart_money_ratio"] = pd.to_numeric(df_trot["smart_money_ratio"], errors="coerce").fillna(1.0)
@@ -49,10 +48,9 @@ def train_ai_models():
         df_trot["chrono"] = pd.to_numeric(df_trot["chrono"], errors="coerce").fillna(0)
 
         trot_cols = ["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "def_code", "chrono"]
-        m_trot = RandomForestClassifier(n_estimators=150, max_depth=6, random_state=42)
+        m_trot = RandomForestClassifier(n_estimators=200, max_depth=5, class_weight="balanced", random_state=42)
         m_trot.fit(df_trot[trot_cols], df_trot["is_placed"])
 
-        # 2. تدريب نموذج العدو
         df_galop = pd.read_csv("galop_history.csv")
         df_galop["cote_direct"] = pd.to_numeric(df_galop["cote_direct"], errors="coerce").fillna(50.0)
         df_galop["smart_money_ratio"] = pd.to_numeric(df_galop["smart_money_ratio"], errors="coerce").fillna(1.0)
@@ -63,7 +61,7 @@ def train_ai_models():
         df_galop["poids"] = pd.to_numeric(df_galop["poids"], errors="coerce").fillna(550)
 
         galop_cols = ["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "poids"]
-        m_galop = RandomForestClassifier(n_estimators=150, max_depth=6, random_state=42)
+        m_galop = RandomForestClassifier(n_estimators=200, max_depth=5, class_weight="balanced", random_state=42)
         m_galop.fit(df_galop[galop_cols], df_galop["is_placed"])
 
         return m_trot, m_galop
@@ -171,9 +169,13 @@ else:
                     ]], columns=["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "poids"])
                     ai_prob = model_galop.predict_proba(X_input)[0][1]
 
-                market_place_prob = min(0.85, (1.0 / cote_direct) * 2.8)
+                # معادلة متوازنة لاحتمال السوق في الدخول (Placé)
+                market_place_prob = min(0.75, (1.0 / cote_direct) * 1.6)
                 edge = round((ai_prob - market_place_prob) * 100, 1)
-                pro_score = round((ai_prob * 100) + (edge * 1.2) + ((smart_money - 1.0) * 30), 1)
+
+                # استبعاد الخيول الفلكية المستحيلة (أكبر من 45) من التقييم العالي
+                cote_penalty = -30 if cote_direct > 45 else 0
+                pro_score = round((ai_prob * 100) + (edge * 0.8) + ((smart_money - 1.0) * 40) + cote_penalty, 1)
 
                 rows.append({
                     "الرقم": num,
@@ -195,10 +197,11 @@ else:
                 score1 = top_two.iloc[0]["تقييم المحترف"]
                 edge1 = float(top_two.iloc[0]["الخلل السعري (Edge)"].replace("%", ""))
 
-                if edge1 > 3.0 and score1 >= 35 and len(df) >= 8:
+                if edge1 > 5.0 and score1 >= 45 and len(df) >= 8:
                     st.success(f"✅ **العب (VALUE BET)** — الرقمان: **{num1} - {num2}**")
                 else:
-                    st.error(f"⛔ **لا تلعب (NO EDGE)** — السوق مغلق ولا توجد قيمة رياضية (أقرب رقمين: {num1} - {num2})")
+                    st.error(f"⛔ **لا تلعب (NO EDGE)** — السوق غير ناضج بعد (أقرب رقمين: {num1} - {num2})")
 
             st.subheader("📊 لوحة تحليل القيمة والاحتمالات")
             st.dataframe(df, use_container_width=True, hide_index=True)
+
