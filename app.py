@@ -1,16 +1,76 @@
 import datetime
+import numpy as np
 import pandas as pd
 import requests
 import streamlit as st
+from sklearn.ensemble import RandomForestClassifier
 
-st.set_page_config(page_title="كاسر المنطق - Anti-Logic Radar", page_icon="⚡", layout="centered")
+st.set_page_config(page_title="Turf-App AI Pro", page_icon="🧠", layout="centered")
 
-st.title("⚡ كاسر المنطق - صائد المفاجآت")
-st.caption("استبعاد المرشحين التقليديين والبحث عن الخيول المموهة ذات الأسعار المرتفعة")
+st.title("🧠 عقل المراهن المحترف - Turf-App AI")
+st.caption("التوقع بالذكاء الاصطناعي واكتشاف الخلل السعري (Expected Value)")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
 
+def parse_musique(m):
+    if not isinstance(m, str):
+        return 0
+    digits = [int(c) for c in m if c.isdigit()][:3]
+    score = 0
+    for d in digits:
+        if d == 1:
+            score += 3
+        elif d == 2:
+            score += 2
+        elif d == 3:
+            score += 1
+    return score
+
+@st.cache_resource
+def train_ai_models():
+    try:
+        def_map = {
+            "DEFERRE_QUATRE": 3,
+            "DEFERRE_ANTERIEURS": 2,
+            "DEFERRE_POSTERIEURS": 2,
+            "PROTEGE_QUATRE": 1,
+        }
+
+        # 1. تدريب نموذج الخبب
+        df_trot = pd.read_csv("trot_history.csv")
+        df_trot["cote_direct"] = pd.to_numeric(df_trot["cote_direct"], errors="coerce").fillna(50.0)
+        df_trot["smart_money_ratio"] = pd.to_numeric(df_trot["smart_money_ratio"], errors="coerce").fillna(1.0)
+        df_trot["gains"] = pd.to_numeric(df_trot["gains"], errors="coerce").fillna(0)
+        df_trot["nb_partants"] = pd.to_numeric(df_trot["nb_partants"], errors="coerce").fillna(12)
+        df_trot["num"] = pd.to_numeric(df_trot["num"], errors="coerce").fillna(10)
+        df_trot["form_score"] = df_trot["musique"].apply(parse_musique)
+        df_trot["def_code"] = df_trot["deferrage"].map(def_map).fillna(0)
+        df_trot["chrono"] = pd.to_numeric(df_trot["chrono"], errors="coerce").fillna(0)
+
+        trot_cols = ["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "def_code", "chrono"]
+        m_trot = RandomForestClassifier(n_estimators=150, max_depth=6, random_state=42)
+        m_trot.fit(df_trot[trot_cols], df_trot["is_placed"])
+
+        # 2. تدريب نموذج العدو
+        df_galop = pd.read_csv("galop_history.csv")
+        df_galop["cote_direct"] = pd.to_numeric(df_galop["cote_direct"], errors="coerce").fillna(50.0)
+        df_galop["smart_money_ratio"] = pd.to_numeric(df_galop["smart_money_ratio"], errors="coerce").fillna(1.0)
+        df_galop["gains"] = pd.to_numeric(df_galop["gains"], errors="coerce").fillna(0)
+        df_galop["nb_partants"] = pd.to_numeric(df_galop["nb_partants"], errors="coerce").fillna(12)
+        df_galop["num"] = pd.to_numeric(df_galop["num"], errors="coerce").fillna(10)
+        df_galop["form_score"] = df_galop["musique"].apply(parse_musique)
+        df_galop["poids"] = pd.to_numeric(df_galop["poids"], errors="coerce").fillna(550)
+
+        galop_cols = ["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "poids"]
+        m_galop = RandomForestClassifier(n_estimators=150, max_depth=6, random_state=42)
+        m_galop.fit(df_galop[galop_cols], df_galop["is_placed"])
+
+        return m_trot, m_galop
+    except Exception:
+        return None, None
+
+model_trot, model_galop = train_ai_models()
 
 def fetch_reunions(date_str):
     url = BASE_DOMAIN + BASE_PATH + date_str
@@ -18,11 +78,10 @@ def fetch_reunions(date_str):
     try:
         res = requests.get(url, headers=headers, timeout=10)
         if res.status_code == 200:
-            return res.json().get("programme", {}).get("reunions", []), None
-        return [], f"رمز الاستجابة: {res.status_code}"
-    except Exception as e:
-        return [], str(e)
-
+            return res.json().get("programme", {}).get("reunions", [])
+    except Exception:
+        return []
+    return []
 
 def fetch_participants(date_str, r_num, c_num):
     url = f"{BASE_DOMAIN}{BASE_PATH}{date_str}/R{r_num}/C{c_num}/participants"
@@ -35,47 +94,23 @@ def fetch_participants(date_str, r_num, c_num):
         return []
     return []
 
-
-def format_chrono(ms):
-    if not ms or not isinstance(ms, (int, float)) or ms <= 0:
-        return "-"
-    total_sec = ms / 1000.0
-    mins = int(total_sec // 60)
-    secs = total_sec % 60
-    return f"{mins}'{secs:04.1f}"
-
-
-def parse_deferrage(def_raw):
-    mapping = {
-        "DEFERRE_QUATRE": "D4",
-        "DEFERRE_ANTERIEURS": "DA",
-        "DEFERRE_POSTERIEURS": "DP",
-        "PROTEGE_QUATRE": "P4",
-        "PROTEGE_ANTERIEURS": "PA",
-        "PROTEGE_POSTERIEURS": "PP",
-    }
-    return mapping.get(def_raw, "-")
-
+if model_trot is None or model_galop is None:
+    st.error("⚠️ تعذر قراءة ملفات البيانات التاريخية.")
+    st.stop()
 
 selected_date = st.date_input("اختر تاريخ السباق:", datetime.date.today())
 date_formatted = selected_date.strftime("%d%m%Y")
 
-reunions, error_msg = fetch_reunions(date_formatted)
+reunions = fetch_reunions(date_formatted)
 
 if not reunions:
-    st.warning("لم يتم سحب السباقات تلقائياً لهذا التاريخ.")
-    if error_msg:
-        st.caption(f"التفاصيل: {error_msg}")
+    st.warning("لم يتم العثور على سباقات لهذا التاريخ.")
 else:
     reunion_options = {
-        f"R{r.get('numOfficiel')} - {r.get('hippodrome', {}).get('libelleCourt', '')}": (
-            r
-        )
+        f"R{r.get('numOfficiel')} - {r.get('hippodrome', {}).get('libelleCourt', '')}": r
         for r in reunions
     }
-    selected_r_label = st.selectbox(
-        "اختر الاجتماع (المضمار):", list(reunion_options.keys())
-    )
+    selected_r_label = st.selectbox("اختر المضمار:", list(reunion_options.keys()))
     selected_r = reunion_options[selected_r_label]
     r_num = selected_r.get("numOfficiel")
 
@@ -83,131 +118,87 @@ else:
     course_options = {
         f"C{c.get('numOrdre')} - {c.get('libelle', '')}": c for c in courses
     }
-    selected_c_label = st.selectbox(
-        "اختر السباق:", list(course_options.keys())
-    )
+    selected_c_label = st.selectbox("اختر السباق:", list(course_options.keys()))
     selected_c = course_options[selected_c_label]
     c_num = selected_c.get("numOrdre")
-    is_autostart = (
-        "AUTOSTART" in str(selected_c.get("conditions", "")).upper()
-        or "AUTOSTART" in str(selected_c.get("libelle", "")).upper()
-    )
+    discipline = selected_c.get("discipline", "")
+    nb_partants = selected_c.get("nombreDeclaresPartants", 12)
+    is_trot = discipline in ["ATTELE", "MONTE"]
 
-    if st.button("⚡ كشف الخيول ضد المنطق", use_container_width=True):
-        with st.spinner("جاري عكس المعادلة وصيد المفاجآت..."):
+    if st.button("🧠 تحليل السباق بعقل المحترفين", use_container_width=True):
+        with st.spinner("الذكاء الاصطناعي يحسب الاحتمالات الحقيقية والقيمة السعرية..."):
             participants = fetch_participants(date_formatted, r_num, c_num)
 
         if not participants:
-            st.error("تعذر جلب المشاركين في هذا السباق.")
+            st.error("تعذر جلب بيانات المشاركين.")
         else:
-            active_horses = [
-                p for p in participants if p.get("statut") != "NON_PARTANT"
-            ]
-
-            chronos = sorted([
-                p.get("reductionKilometrique")
-                for p in active_horses
-                if isinstance(p.get("reductionKilometrique"), (int, float))
-                and p.get("reductionKilometrique") > 0
-            ])
-            top_chronos = chronos[:5]
+            active_horses = [p for p in participants if p.get("statut") != "NON_PARTANT"]
+            def_map = {
+                "DEFERRE_QUATRE": 3,
+                "DEFERRE_ANTERIEURS": 2,
+                "DEFERRE_POSTERIEURS": 2,
+                "PROTEGE_QUATRE": 1,
+            }
 
             rows = []
             for p in active_horses:
                 num = p.get("numPmu")
                 nom = p.get("nom", "")
-                jockey = p.get("driver", "غير معروف")
-                trainer = p.get("entraineur", "غير معروف")
                 musique = p.get("musique", "")
-                cote = p.get("dernierRapportDirect", {}).get("rapport", 99.0)
-                def_code = parse_deferrage(p.get("deferrage", ""))
-                chrono_ms = p.get("reductionKilometrique", 0)
-                poids = p.get("handicapPoids", 0)
+                cote_direct = p.get("dernierRapportDirect", {}).get("rapport", 50.0)
+                cote_ref = p.get("rapportReference", {}).get("rapport", cote_direct)
 
-                anti_score = 0
-                signals = []
+                if not isinstance(cote_direct, (int, float)) or cote_direct <= 0:
+                    cote_direct = 50.0
+                if not isinstance(cote_ref, (int, float)) or cote_ref <= 0:
+                    cote_ref = cote_direct
 
-                if not isinstance(cote, (int, float)):
-                    continue
+                smart_money = round(cote_ref / cote_direct, 3)
+                gains = p.get("gainsParticipant", {}).get("gainsCarriere", 0)
+                form_score = parse_musique(musique)
 
-                # 1. معاقبة المنطق الجماهيري (استبعاد المفضلين)
-                if cote < 6.5:
-                    anti_score -= 50
-                    signals.append("مفضل-مرفوض")
-                elif 12.0 <= cote <= 42.0:
-                    anti_score += 35
-                    signals.append("سعر-مفاجأة")
-                elif 42.0 < cote <= 75.0:
-                    anti_score += 15
-                    signals.append("قنبلة-بعيدة")
+                if is_trot:
+                    def_code = def_map.get(p.get("deferrage", ""), 0)
+                    chrono = p.get("reductionKilometrique", 0) or 0
+                    X_input = pd.DataFrame([[
+                        cote_direct, smart_money, gains, nb_partants, num, form_score, def_code, chrono
+                    ]], columns=["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "def_code", "chrono"])
+                    ai_prob = model_trot.predict_proba(X_input)[0][1]
+                else:
+                    poids = p.get("handicapPoids", 550) or 550
+                    X_input = pd.DataFrame([[
+                        cote_direct, smart_money, gains, nb_partants, num, form_score, poids
+                    ]], columns=["cote_direct", "smart_money_ratio", "gains", "nb_partants", "num", "form_score", "poids"])
+                    ai_prob = model_galop.predict_proba(X_input)[0][1]
 
-                # 2. التمويه في الموسيقى (نتائج أخيرة سيئة تخدع الجمهور)
-                recent_form = [c for c in musique if c.isdigit()][:2]
-                if recent_form and all(pos in ["0", "7", "8", "9"] for pos in recent_form):
-                    anti_score += 25
-                    signals.append("موسيقى-مموهة")
-                elif recent_form and "1" in recent_form:
-                    anti_score -= 20  # فائز مؤخراً = مكشوف للجمهور
-
-                # 3. الدافع الخفي (حافي D4/DA رغم السعر المرتفع)
-                if def_code == "D4" and cote >= 10.0:
-                    anti_score += 30
-                    signals.append("فخ-D4")
-                elif def_code in ["DA", "DP"] and cote >= 10.0:
-                    anti_score += 20
-                    signals.append(f"فخ-{def_code}")
-
-                # 4. سرعة مدفونة (توقيت جيد رغم تجاهل الجمهور)
-                if chrono_ms in top_chronos and cote >= 10.0:
-                    anti_score += 25
-                    signals.append("سرعة-مخفية")
-
-                # 5. تناغم صامت (المدرب يقود حصانه المغمور أو نفس العائلة)
-                if (
-                    jockey
-                    and trainer
-                    and (
-                        jockey.split()[-1] == trainer.split()[-1]
-                        or jockey == trainer
-                    )
-                    and cote >= 10.0
-                ):
-                    anti_score += 20
-                    signals.append("خطة-مدرب")
-
-                # 6. ميزة الصف الثاني المخفي في Autostart (أرقام 10 إلى 14 بسعر عالٍ)
-                if is_autostart and isinstance(num, int) and 10 <= num <= 14 and cote >= 12.0:
-                    anti_score += 15
-                    signals.append("صف-ثاني-خفي")
+                market_place_prob = min(0.85, (1.0 / cote_direct) * 2.8)
+                edge = round((ai_prob - market_place_prob) * 100, 1)
+                pro_score = round((ai_prob * 100) + (edge * 1.2) + ((smart_money - 1.0) * 30), 1)
 
                 rows.append({
                     "الرقم": num,
                     "الحصان": nom,
-                    "الحدوة": def_code,
-                    "الموسيقى": musique,
-                    "الإشارات العكسية": " | ".join(signals) if signals else "-",
-                    "السعر": cote,
-                    "نقاط الكسر": anti_score,
+                    "السعر": cote_direct,
+                    "المال الذكي": f"{smart_money}x",
+                    "احتمال AI": f"{ai_prob*100:.1f}%",
+                    "الخلل السعري (Edge)": f"{edge:+.1f}%",
+                    "تقييم المحترف": pro_score,
                 })
 
-            df = pd.DataFrame(rows).sort_values(by="نقاط الكسر", ascending=False)
+            df = pd.DataFrame(rows).sort_values(by="تقييم المحترف", ascending=False)
 
-            st.subheader("🎯 قرار كسر المنطق")
+            st.subheader("🎯 قرار المراهن المحترف")
             if len(df) >= 2:
                 top_two = df.head(2)
                 num1 = int(top_two.iloc[0]["الرقم"])
                 num2 = int(top_two.iloc[1]["الرقم"])
-                score1 = top_two.iloc[0]["نقاط الكسر"]
-                score2 = top_two.iloc[1]["نقاط الكسر"]
+                score1 = top_two.iloc[0]["تقييم المحترف"]
+                edge1 = float(top_two.iloc[0]["الخلل السعري (Edge)"].replace("%", ""))
 
-                # نلعب فقط عندما يكون السباق مهيأً للانفجار (نقاط كسر عالية وعدد خيول كبير)
-                if score1 >= 65 and score2 >= 50 and len(df) >= 10:
-                    st.success(f"✅ **العب (BET)** — صيد المفاجأة: **{num1} - {num2}**")
+                if edge1 > 3.0 and score1 >= 35 and len(df) >= 8:
+                    st.success(f"✅ **العب (VALUE BET)** — الرقمان: **{num1} - {num2}**")
                 else:
-                    st.error(
-                        f"⛔ **لا تلعب (DO NOT BET)** — السباق منطقي جداً للمفضلين (أقرب كاسرين: {num1} - {num2})"
-                    )
+                    st.error(f"⛔ **لا تلعب (NO EDGE)** — السوق مغلق ولا توجد قيمة رياضية (أقرب رقمين: {num1} - {num2})")
 
-            st.subheader("📊 جدول كسر الترتيب")
+            st.subheader("📊 لوحة تحليل القيمة والاحتمالات")
             st.dataframe(df, use_container_width=True, hide_index=True)
-
