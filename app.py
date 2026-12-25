@@ -1,84 +1,86 @@
 import datetime
-import re
+from itertools import combinations
 import pandas as pd
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="حدس الخبير Pro - Turf-App", page_icon="👁️", layout="centered")
-st.title("👁️ حدس الخبير Pro + تطابق Geny")
-st.caption("النسخة المتوازنة + كاشف الديفيراج + حساب Écart الفوز")
+st.set_page_config(page_title="مصفوفة الثنائيات - Couplé Placé", page_icon="🔢", layout="centered")
+st.title("🔢 كاشف الثنائيات من قاعدة البيانات الضخمة")
+st.caption("استخراج جميع الثنائيات الممكنة والمتكررة على البوديوم في 150 يوماً")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
 
-def smoothed_rate(df, col, target="is_placed", prior=0.22, weight=10):
-    stats = df.groupby(col)[target].agg(["count", "sum"])
-    return ((stats["sum"] + (prior * weight)) / (stats["count"] + weight)).to_dict()
-
-def compute_win_ecart(df, col):
-    target_col = "is_winner" if "is_winner" in df.columns else "is_placed"
-    ecart_dict = {}
-    for name, group in df.groupby(col):
-        vals = group[target_col].tolist()
-        count = 0
-        for v in reversed(vals):
-            if v == 1:
-                break
-            count += 1
-        ecart_dict[name] = count
-    return ecart_dict
-
 @st.cache_resource
-def load_expert_memory():
+def load_history_data():
     try:
         df_trot = pd.read_csv("trot_history.csv")
-        df_trot["pair"] = df_trot["jockey"].astype(str) + "_" + df_trot["trainer"].astype(str)
-        t_tr, t_jk, t_pr = smoothed_rate(df_trot, "trainer"), smoothed_rate(df_trot, "jockey"), smoothed_rate(df_trot, "pair", weight=6)
-        t_jk_ec, t_tr_ec = compute_win_ecart(df_trot, "jockey"), compute_win_ecart(df_trot, "trainer")
-
         df_galop = pd.read_csv("galop_history.csv")
-        df_galop["pair"] = df_galop["jockey"].astype(str) + "_" + df_galop["trainer"].astype(str)
-        g_tr, g_jk, g_pr = smoothed_rate(df_galop, "trainer"), smoothed_rate(df_galop, "jockey"), smoothed_rate(df_galop, "pair", weight=6)
-        g_jk_ec, g_tr_ec = compute_win_ecart(df_galop, "jockey"), compute_win_ecart(df_galop, "trainer")
-
-        return (t_tr, t_jk, t_pr, t_jk_ec, t_tr_ec), (g_tr, g_jk, g_pr, g_jk_ec, g_tr_ec)
+        return df_trot, df_galop
     except Exception:
-        return ({}, {}, {}, {}, {}), ({}, {}, {}, {}, {})
+        return pd.DataFrame(), pd.DataFrame()
 
-trot_stats, galop_stats = load_expert_memory()
+df_trot_hist, df_galop_hist = load_history_data()
 
-def get_deferrage(raw_val):
-    s = str(raw_val).upper()
-    if "QUATRE" in s or ("ANTERIEURS" in s and "POSTERIEURS" in s) or s == "D4":
-        return "D4"
-    if "ANTERIEURS" in s or s == "DA":
-        return "DA"
-    if "POSTERIEURS" in s or s == "DP":
-        return "DP"
-    if "PROTEGE" in s or s.startswith("P"):
-        return "P4"
-    return "-"
+def find_all_database_pairs(df, hippo_name, nb_partants, horse_info):
+    if df.empty:
+        return []
 
-def calc_perf_score(musique, cote_direct, cote_ref):
-    m_str = str(musique) if musique else ""
-    wins = len(re.findall(r"(?:^|[^0-9])1(?:[^0-9]|$)", m_str))
-    win_bonus = min(4.5, wins * 0.7)
-    price_bonus = 1.5 if (cote_direct > 0 and cote_ref > 0 and cote_direct < cote_ref * 0.85) else 0.0
-    return round(min(10.0, 4.0 + win_bonus + price_bonus), 2)
+    sub = df[df["is_placed"] == 1].copy()
+    sub["num"] = pd.to_numeric(sub["num"], errors="coerce")
+    sub = sub.dropna(subset=["num"])
+    sub["num"] = sub["num"].astype(int)
 
-def calc_form_score(musique):
-    m_str = str(musique) if musique else ""
-    tokens = re.findall(r"([0-9D])[a-zA-Z()]+", m_str)
-    score = 5.0
-    if len(tokens) >= 1:
-        r1 = tokens[0]
-        if r1 == "1": score += 3.0
-        elif r1 in ["2", "3"]: score += 2.0
-        elif r1 in ["4", "5"]: score += 1.0
-        elif r1 in ["0", "D"]: score -= 1.5
-    if len(tokens) >= 2 and tokens[1] in ["1", "2", "3"]:
-        score += 1.5
-    return round(min(10.0, max(3.0, score)), 2), tokens
+    # فصل السباقات بدقة عبر تغير المضمار أو عدد المشاركين أو تسلسل الأرقام
+    sub["race_id"] = (
+        (sub["num"].diff() < 0)
+        | (sub["hippo"] != sub["hippo"].shift())
+        | (sub["nb_partants"] != sub["nb_partants"].shift())
+    ).cumsum()
+
+    pair_scores = {}
+    pair_counts = {}
+    hippo_counts = {}
+    available_nums = set(horse_info.keys())
+
+    for _, group in sub.groupby("race_id"):
+        if len(group) < 2 or len(group) > 4:
+            continue
+        r_hippo = str(group["hippo"].iloc[0]).upper()
+        r_nb = int(group["nb_partants"].iloc[0])
+
+        # مقارنة مع السباقات التي لها نفس عدد المشاركين (بهامش ±3 خيول)
+        if abs(r_nb - nb_partants) > 3:
+            continue
+
+        nums = sorted(list(set(group["num"].tolist())))
+        for a, b in combinations(nums, 2):
+            if a not in available_nums or b not in available_nums:
+                continue
+
+            # استبعاد الخيول الميتة تماماً في السوق اليوم (سعر > 45)
+            if horse_info[a]["cote"] > 45.0 or horse_info[b]["cote"] > 45.0:
+                continue
+
+            pair = (a, b)
+            is_same_hippo = (hippo_name.upper() in r_hippo or r_hippo in hippo_name.upper()) and len(hippo_name) > 2
+            weight = 2.5 if is_same_hippo else 1.0
+
+            pair_scores[pair] = pair_scores.get(pair, 0.0) + weight
+            pair_counts[pair] = pair_counts.get(pair, 0) + 1
+            if is_same_hippo:
+                hippo_counts[pair] = hippo_counts.get(pair, 0) + 1
+
+    results = []
+    for pair, score in pair_scores.items():
+        results.append({
+            "pair": pair,
+            "score": score,
+            "total_hits": pair_counts.get(pair, 0),
+            "hippo_hits": hippo_counts.get(pair, 0),
+        })
+
+    return sorted(results, key=lambda x: (x["score"], x["total_hits"]), reverse=True)
 
 def fetch_json(url):
     try:
@@ -86,6 +88,10 @@ def fetch_json(url):
         return res.json() if res.status_code == 200 else {}
     except Exception:
         return {}
+
+if df_trot_hist.empty and df_galop_hist.empty:
+    st.error("⚠️ لم يتم العثور على ملفات البيانات التاريخية.")
+    st.stop()
 
 selected_date = st.date_input("اختر تاريخ السباق:", datetime.date.today())
 date_formatted = selected_date.strftime("%d%m%Y")
@@ -95,89 +101,64 @@ if not reunions:
     st.warning("لم يتم العثور على سباقات لهذا التاريخ.")
 else:
     reunion_options = {f"R{r.get('numOfficiel')} - {r.get('hippodrome', {}).get('libelleCourt', '')}": r for r in reunions}
-    selected_r = reunion_options[st.selectbox("اختر المضمار:", list(reunion_options.keys()))]
+    selected_r_label = st.selectbox("اختر المضمار:", list(reunion_options.keys()))
+    selected_r = reunion_options[selected_r_label]
     r_num = selected_r.get("numOfficiel")
+    hippo_name = selected_r.get("hippodrome", {}).get("libelleCourt", "")
+
     course_options = {f"C{c.get('numOrdre')} - {c.get('libelle', '')}": c for c in selected_r.get("courses", [])}
     selected_c = course_options[st.selectbox("اختر السباق:", list(course_options.keys()))]
     c_num = selected_c.get("numOrdre")
     is_trot = selected_c.get("discipline", "") in ["ATTELE", "MONTE"]
 
-    if st.button("👁️ قراءة السباق بحدس المحترفين", use_container_width=True):
+    if st.button("🔢 استخراج الثنائيات الممكنة من قاعدة البيانات", use_container_width=True):
         participants = fetch_json(f"{BASE_DOMAIN}{BASE_PATH}{date_formatted}/R{r_num}/C{c_num}/participants").get("participants", [])
         if not participants:
             st.error("تعذر جلب بيانات المشاركين.")
         else:
             active = [p for p in participants if p.get("statut") != "NON_PARTANT"]
-            def_bonus_map = {"D4": 1.8, "DA": 0.9, "DP": 0.9, "P4": 0.4}
-            chronos = sorted([p.get("reductionKilometrique", 0) for p in active if isinstance(p.get("reductionKilometrique"), (int, float)) and p.get("reductionKilometrique") > 0])
-            best_chrono = chronos[0] if chronos else 0
-            trainer_counts = {}
+            nb_partants = len(active)
+            horse_info = {}
             for p in active:
-                tr = str(p.get("entraineur", ""))
-                trainer_counts[tr] = trainer_counts.get(tr, 0) + 1
+                n = int(p.get("numPmu"))
+                c_val = p.get("dernierRapportDirect", {}).get("rapport", 50.0)
+                c_val = c_val if isinstance(c_val, (int, float)) and c_val > 0 else 50.0
+                horse_info[n] = {"nom": p.get("nom", ""), "cote": c_val}
 
-            rows = []
-            tr_map, jk_map, pr_map, jk_ecart_map, tr_ecart_map = trot_stats if is_trot else galop_stats
+            hist_df = df_trot_hist if is_trot else df_galop_hist
+            top_pairs = find_all_database_pairs(hist_df, hippo_name, nb_partants, horse_info)
 
-            for p in active:
-                num = p.get("numPmu")
-                jockey, trainer = str(p.get("driver", "")), str(p.get("entraineur", ""))
-                pair = f"{jockey}_{trainer}"
-                musique = p.get("musique", "")
-                cote_direct = p.get("dernierRapportDirect", {}).get("rapport", 50.0)
-                cote_direct = cote_direct if isinstance(cote_direct, (int, float)) and cote_direct > 0 else 50.0
-                cote_ref = p.get("rapportReference", {}).get("rapport", cote_direct)
-                cote_ref = cote_ref if isinstance(cote_ref, (int, float)) and cote_ref > 0 else cote_direct
+            if not top_pairs:
+                st.warning("لا توجد ثنائيات مطابقة في قاعدة البيانات لهذا العدد من المشاركين.")
+            else:
+                st.subheader(f"🏆 أقوى الثنائيات المستخرجة لسباق {hippo_name} ({nb_partants} مشارك)")
 
-                perf_pts = calc_perf_score(musique, cote_direct, cote_ref)
-                form_pts, tokens = calc_form_score(musique)
-                d_code = get_deferrage(p.get("deferrage", ""))
-                d_bonus = def_bonus_map.get(d_code, 0.0)
-                tr_rate, jk_rate, pr_rate = tr_map.get(trainer, 0.22), jk_map.get(jockey, 0.22), pr_map.get(pair, 0.22)
-                jk_ec, tr_ec = jk_ecart_map.get(jockey, 0), tr_ecart_map.get(trainer, 0)
-                big_data_bonus = round((pr_rate - 0.22) * 12.0, 2)
+                best_3 = top_pairs[:3]
+                cols = st.columns(3)
+                for idx, item in enumerate(best_3):
+                    a, b = item["pair"]
+                    with cols[idx]:
+                        st.metric(
+                            label=f"الثنائي #{idx+1}",
+                            value=f"{a} - {b}",
+                            delta=f"تكرر {item['total_hits']} مرة"
+                        )
 
-                intuition_notes, intuition_bonus = [], 0.0
-                chrono = p.get("reductionKilometrique", 0) or 0
-                if best_chrono > 0 and chrono == best_chrono:
-                    intuition_notes.append("🚀أسرع توقيت")
-                    intuition_bonus += 2.8
-                if trainer_counts.get(trainer, 0) == 1 and tr_rate >= 0.25 and cote_direct <= 18.0:
-                    intuition_notes.append("🎯هدف مدرب")
-                    intuition_bonus += 2.8
-                if jockey and trainer and (jockey == trainer or jockey.split()[-1] == trainer.split()[-1]):
-                    intuition_notes.append("👨‍✈️المدرب يقود")
-                    intuition_bonus += 1.2
-                if d_code == "D4" and tokens and tokens[0] in ["0", "D", "6", "7", "8", "9"]:
-                    intuition_notes.append("⚡D4 بعد تمويه")
-                    intuition_bonus += 2.5
-                if (jk_rate >= 0.25 and jk_ec >= 12) or (tr_rate >= 0.25 and tr_ec >= 12):
-                    intuition_notes.append(f"🔥كسر Écart ({max(jk_ec, tr_ec)})")
-                    intuition_bonus += 2.2
-                elif jk_ec == 0 and jk_rate >= 0.25:
-                    intuition_notes.append("⚡فارس فائز (Écart 0)")
-                    intuition_bonus += 1.2
-                if jk_rate >= 0.28 and (jk_rate - tr_rate) >= 0.05 and cote_direct <= 28.0:
-                    intuition_notes.append("👑فارس نجم")
-                    intuition_bonus += 2.0
+                table_rows = []
+                for rank, item in enumerate(top_pairs[:10], start=1):
+                    a, b = item["pair"]
+                    c1, c2 = horse_info[a]["cote"], horse_info[b]["cote"]
+                    status = "🔥 نشط جداً" if (c1 <= 20 and c2 <= 20) else "⚡ قيمة ومفاجأة"
 
-                tech_score = round(perf_pts + form_pts + d_bonus + big_data_bonus + intuition_bonus, 2)
-                rows.append({"الرقم": num, "الحصان": p.get("nom", ""), "السعر": cote_direct, "Écart الفوز": f"{jk_ec} / {tr_ec}", "حدس الخبير": " + ".join(intuition_notes) if intuition_notes else "عادي", "الديفيراج": d_code, "النقاط الفنية": tech_score})
+                    table_rows.append({
+                        "الترتيب": rank,
+                        "الثنائي (Couplé Placé)": f"{a} - {b}",
+                        "تكرار في 150 يوم": f"{item['total_hits']} مرة",
+                        f"في {hippo_name}": f"{item['hippo_hits']} مرة",
+                        "أسعار الخيول اليوم": f"{c1} / {c2}",
+                        "التصنيف": status,
+                    })
 
-            df = pd.DataFrame(rows).sort_values(by="النقاط الفنية", ascending=False)
-            df.insert(0, "الترتيب", range(1, len(df) + 1))
+                st.subheader("📊 جدول أقوى 10 ثنائيات ممكنة من قاعدة البيانات")
+                st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
 
-            st.subheader("🏆 خلاصة حدس الخبير")
-            if len(df) >= 2:
-                top_two = df.head(2)
-                num1, num2 = int(top_two.iloc[0]["الرقم"]), int(top_two.iloc[1]["الرقم"])
-                sc1, sc2 = top_two.iloc[0]["النقاط الفنية"], top_two.iloc[1]["النقاط الفنية"]
-                note1, note2 = top_two.iloc[0]["حدس الخبير"], top_two.iloc[1]["حدس الخبير"]
-                if sc1 >= 13.5 and sc2 >= 12.0 and len(df) >= 7:
-                    st.success(f"✅ **العب (BET)** — الرقمان: **{num1} - {num2}**")
-                    st.info(f"💡 **سبب الحدس:** رقم **{num1}** ({note1}) | رقم **{num2}** ({note2})")
-                else:
-                    st.error(f"⛔ **لا تلعب (DO NOT BET)** — غياب الإشارات القوية (أقرب رقمين: {num1} - {num2})")
-
-            st.subheader("📊 جدول قراءة السباق والـ Écart")
-            st.dataframe(df, use_container_width=True, hide_index=True)
