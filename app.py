@@ -5,8 +5,8 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="حدس الخبير Pro - Turf-App", page_icon="👁️", layout="centered")
-st.title("👁️ حدس الخبير Pro + كاشف الديفيراج")
-st.caption("النسخة المعايرة بناءً على التجارب الحية + ذاكرة 150 يوماً + Écart الفوز")
+st.title("👁️ حدس الخبير Pro + تطابق Geny")
+st.caption("النسخة المتوازنة + كاشف الديفيراج + حساب Écart الفوز")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
@@ -47,15 +47,15 @@ def load_expert_memory():
 
 trot_stats, galop_stats = load_expert_memory()
 
-def extract_deferrage_code(p):
-    raw = str(p.get("deferrage", "")).upper()
-    if "QUATRE" in raw or ("ANTERIEURS" in raw and "POSTERIEURS" in raw) or raw == "D4":
+def get_deferrage(raw_val):
+    s = str(raw_val).upper()
+    if "QUATRE" in s or ("ANTERIEURS" in s and "POSTERIEURS" in s) or s == "D4":
         return "D4"
-    if "ANTERIEURS" in raw or raw == "DA":
+    if "ANTERIEURS" in s or s == "DA":
         return "DA"
-    if "POSTERIEURS" in raw or raw == "DP":
+    if "POSTERIEURS" in s or s == "DP":
         return "DP"
-    if "PROTEGE" in raw or raw.startswith("P"):
+    if "PROTEGE" in s or s.startswith("P"):
         return "P4"
     return "-"
 
@@ -102,13 +102,13 @@ else:
     c_num = selected_c.get("numOrdre")
     is_trot = selected_c.get("discipline", "") in ["ATTELE", "MONTE"]
 
-    if st.button("👁️ قراءة السباق بالنسخة المعايرة", use_container_width=True):
+    if st.button("👁️ قراءة السباق بحدس المحترفين", use_container_width=True):
         participants = fetch_json(f"{BASE_DOMAIN}{BASE_PATH}{date_formatted}/R{r_num}/C{c_num}/participants").get("participants", [])
         if not participants:
             st.error("تعذر جلب بيانات المشاركين.")
         else:
             active = [p for p in participants if p.get("statut") != "NON_PARTANT"]
-            def_bonus_map = {"D4": 2.5, "DA": 1.5, "DP": 1.5, "P4": 0.6}
+            def_bonus_map = {"D4": 1.8, "DA": 0.9, "DP": 0.9, "P4": 0.4}
             chronos = sorted([p.get("reductionKilometrique", 0) for p in active if isinstance(p.get("reductionKilometrique"), (int, float)) and p.get("reductionKilometrique") > 0])
             best_chrono = chronos[0] if chronos else 0
             trainer_counts = {}
@@ -131,7 +131,7 @@ else:
 
                 perf_pts = calc_perf_score(musique, cote_direct, cote_ref)
                 form_pts, tokens = calc_form_score(musique)
-                d_code = extract_deferrage_code(p)
+                d_code = get_deferrage(p.get("deferrage", ""))
                 d_bonus = def_bonus_map.get(d_code, 0.0)
                 tr_rate, jk_rate, pr_rate = tr_map.get(trainer, 0.22), jk_map.get(jockey, 0.22), pr_map.get(pair, 0.22)
                 jk_ec, tr_ec = jk_ecart_map.get(jockey, 0), tr_ecart_map.get(trainer, 0)
@@ -139,35 +139,29 @@ else:
 
                 intuition_notes, intuition_bonus = [], 0.0
                 chrono = p.get("reductionKilometrique", 0) or 0
-                avis = str(p.get("avisEntraineur", "")).upper()
-
                 if best_chrono > 0 and chrono == best_chrono:
                     intuition_notes.append("🚀أسرع توقيت")
                     intuition_bonus += 2.8
-                if trainer_counts.get(trainer, 0) == 1 and tr_rate >= 0.25 and cote_direct <= 20.0:
+                if trainer_counts.get(trainer, 0) == 1 and tr_rate >= 0.25 and cote_direct <= 18.0:
                     intuition_notes.append("🎯هدف مدرب")
                     intuition_bonus += 2.8
+                if jockey and trainer and (jockey == trainer or jockey.split()[-1] == trainer.split()[-1]):
+                    intuition_notes.append("👨‍✈️المدرب يقود")
+                    intuition_bonus += 1.2
                 if d_code == "D4" and tokens and tokens[0] in ["0", "D", "6", "7", "8", "9"]:
                     intuition_notes.append("⚡D4 بعد تمويه")
-                    intuition_bonus += 2.6
-                if avis == "POSITIF" and cote_direct <= 22.0:
-                    intuition_notes.append("🟢تفاؤل مدرب")
-                    intuition_bonus += 1.4
+                    intuition_bonus += 2.5
                 if (jk_rate >= 0.25 and jk_ec >= 12) or (tr_rate >= 0.25 and tr_ec >= 12):
                     intuition_notes.append(f"🔥كسر Écart ({max(jk_ec, tr_ec)})")
                     intuition_bonus += 2.2
-                elif jk_ec == 0 and jk_rate >= 0.25 and cote_direct <= 25.0:
+                elif jk_ec == 0 and jk_rate >= 0.25:
                     intuition_notes.append("⚡فارس فائز (Écart 0)")
                     intuition_bonus += 1.2
                 if jk_rate >= 0.28 and (jk_rate - tr_rate) >= 0.05 and cote_direct <= 28.0:
                     intuition_notes.append("👑فارس نجم")
                     intuition_bonus += 2.0
-                if jockey and trainer and (jockey == trainer or jockey.split()[-1] == trainer.split()[-1]):
-                    intuition_notes.append("👨‍✈️المدرب يقود")
-                    intuition_bonus += 1.2
 
-                longshot_penalty = -3.0 if cote_direct > 35.0 else 0.0
-                tech_score = round(perf_pts + form_pts + d_bonus + big_data_bonus + intuition_bonus + longshot_penalty, 2)
+                tech_score = round(perf_pts + form_pts + d_bonus + big_data_bonus + intuition_bonus, 2)
                 rows.append({"الرقم": num, "الحصان": p.get("nom", ""), "السعر": cote_direct, "Écart الفوز": f"{jk_ec} / {tr_ec}", "حدس الخبير": " + ".join(intuition_notes) if intuition_notes else "عادي", "الديفيراج": d_code, "النقاط الفنية": tech_score})
 
             df = pd.DataFrame(rows).sort_values(by="النقاط الفنية", ascending=False)
@@ -179,7 +173,7 @@ else:
                 num1, num2 = int(top_two.iloc[0]["الرقم"]), int(top_two.iloc[1]["الرقم"])
                 sc1, sc2 = top_two.iloc[0]["النقاط الفنية"], top_two.iloc[1]["النقاط الفنية"]
                 note1, note2 = top_two.iloc[0]["حدس الخبير"], top_two.iloc[1]["حدس الخبير"]
-                if sc1 >= 13.5 and sc2 >= 12.2 and len(df) >= 7:
+                if sc1 >= 13.5 and sc2 >= 12.0 and len(df) >= 7:
                     st.success(f"✅ **العب (BET)** — الرقمان: **{num1} - {num2}**")
                     st.info(f"💡 **سبب الحدس:** رقم **{num1}** ({note1}) | رقم **{num2}** ({note2})")
                 else:
