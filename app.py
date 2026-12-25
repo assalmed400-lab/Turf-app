@@ -5,8 +5,8 @@ import requests
 import streamlit as st
 
 st.set_page_config(page_title="حدس الخبير - Turf-App AI", page_icon="👁️", layout="centered")
-st.title("👁️ حدس الخبير - عقل المراهن المخضرم")
-st.caption("دمج معادلاتك الفنية + ذاكرة 150 يوماً + قراءة ما بين السطور")
+st.title("👁️ حدس الخبير + كاشف الـ Écart")
+st.caption("دمج معادلاتك الفنية + ذاكرة 150 يوماً + حساب الانقطاع (Écart)")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
@@ -15,20 +15,40 @@ def smoothed_rate(df, col, target="is_placed", prior=0.22, weight=10):
     stats = df.groupby(col)[target].agg(["count", "sum"])
     return ((stats["sum"] + (prior * weight)) / (stats["count"] + weight)).to_dict()
 
+def compute_ecart(df, col, target="is_placed"):
+    ecart_dict = {}
+    for name, group in df.groupby(col):
+        vals = group[target].tolist()
+        count = 0
+        for v in reversed(vals):
+            if v == 1:
+                break
+            count += 1
+        ecart_dict[name] = count
+    return ecart_dict
+
 @st.cache_resource
 def load_expert_memory():
     try:
         df_trot = pd.read_csv("trot_history.csv")
         df_trot["pair"] = df_trot["jockey"].astype(str) + "_" + df_trot["trainer"].astype(str)
-        t_tr, t_jk, t_pr = smoothed_rate(df_trot, "trainer"), smoothed_rate(df_trot, "jockey"), smoothed_rate(df_trot, "pair", weight=6)
+        t_tr = smoothed_rate(df_trot, "trainer")
+        t_jk = smoothed_rate(df_trot, "jockey")
+        t_pr = smoothed_rate(df_trot, "pair", weight=6)
+        t_jk_ecart = compute_ecart(df_trot, "jockey")
+        t_tr_ecart = compute_ecart(df_trot, "trainer")
 
         df_galop = pd.read_csv("galop_history.csv")
         df_galop["pair"] = df_galop["jockey"].astype(str) + "_" + df_galop["trainer"].astype(str)
-        g_tr, g_jk, g_pr = smoothed_rate(df_galop, "trainer"), smoothed_rate(df_galop, "jockey"), smoothed_rate(df_galop, "pair", weight=6)
+        g_tr = smoothed_rate(df_galop, "trainer")
+        g_jk = smoothed_rate(df_galop, "jockey")
+        g_pr = smoothed_rate(df_galop, "pair", weight=6)
+        g_jk_ecart = compute_ecart(df_galop, "jockey")
+        g_tr_ecart = compute_ecart(df_galop, "trainer")
 
-        return (t_tr, t_jk, t_pr), (g_tr, g_jk, g_pr)
+        return (t_tr, t_jk, t_pr, t_jk_ecart, t_tr_ecart), (g_tr, g_jk, g_pr, g_jk_ecart, g_tr_ecart)
     except Exception:
-        return ({}, {}, {}), ({}, {}, {})
+        return ({}, {}, {}, {}, {}), ({}, {}, {}, {}, {})
 
 trot_stats, galop_stats = load_expert_memory()
 
@@ -81,7 +101,7 @@ else:
     c_num = selected_c.get("numOrdre")
     is_trot = selected_c.get("discipline", "") in ["ATTELE", "MONTE"]
 
-    if st.button("👁️ قراءة السباق بحدس الخبير", use_container_width=True):
+    if st.button("👁️ قراءة السباق وتحليل الـ Écart", use_container_width=True):
         participants = fetch_json(f"{BASE_DOMAIN}{BASE_PATH}{date_formatted}/R{r_num}/C{c_num}/participants").get("participants", [])
         if not participants:
             st.error("تعذر جلب بيانات المشاركين.")
@@ -90,18 +110,16 @@ else:
             def_labels = {"DEFERRE_QUATRE": "D4", "DEFERRE_ANTERIEURS": "DA", "DEFERRE_POSTERIEURS": "DP", "PROTEGE_QUATRE": "P4"}
             def_bonus_map = {"D4": 1.5, "DA": 0.8, "DP": 0.8, "P4": 0.4}
 
-            # حساب أسرع توقيت في السباق لاكتشاف الفينيشور الصامت
             chronos = sorted([p.get("reductionKilometrique", 0) for p in active if isinstance(p.get("reductionKilometrique"), (int, float)) and p.get("reductionKilometrique") > 0])
             best_chrono = chronos[0] if chronos else 0
 
-            # عدد خيول كل مدرب في السباق لاكتشاف "هدف المدرب الوحيد"
             trainer_counts = {}
             for p in active:
                 tr = str(p.get("entraineur", ""))
                 trainer_counts[tr] = trainer_counts.get(tr, 0) + 1
 
             rows = []
-            tr_map, jk_map, pr_map = trot_stats if is_trot else galop_stats
+            tr_map, jk_map, pr_map, jk_ecart_map, tr_ecart_map = trot_stats if is_trot else galop_stats
 
             for p in active:
                 num = p.get("numPmu")
@@ -123,34 +141,44 @@ else:
                 tr_rate = tr_map.get(trainer, 0.22)
                 jk_rate = jk_map.get(jockey, 0.22)
                 pr_rate = pr_map.get(pair, 0.22)
+                jk_ec = jk_ecart_map.get(jockey, 0)
+                tr_ec = tr_ecart_map.get(trainer, 0)
+
                 big_data_bonus = round((pr_rate - 0.22) * 10.0, 2)
 
-                # استخراج إشارات "حدس الخبير" (قراءة ما بين السطور)
                 intuition_notes = []
                 intuition_bonus = 0.0
 
-                # 1. تمويه التحضير: آخر سباق سيء (0 أو D أو 6+) مع الدفع بـ D4 اليوم
+                # 1. كسر انقطاع الفارس أو المدرب الكبير (Écart >= 8 مع كفاءة عالية)
+                if (jk_rate >= 0.25 and jk_ec >= 8) or (tr_rate >= 0.25 and tr_ec >= 8):
+                    intuition_notes.append(f"🔥كسر Écart ({max(jk_ec, tr_ec)})")
+                    intuition_bonus += 1.4
+                elif jk_ec == 0 and jk_rate >= 0.25:
+                    intuition_notes.append("⚡فارس ساخن (Écart 0)")
+                    intuition_bonus += 0.8
+
+                # 2. تمويه التحضير: D4 بعد نتيجة سيئة
                 if d_code == "D4" and tokens and tokens[0] in ["0", "D", "6", "7", "8", "9"]:
                     intuition_notes.append("⚡D4 بعد تمويه")
                     intuition_bonus += 1.5
 
-                # 2. استدعاء فارس نجم (كفاءة الفارس أعلى بكثير من المدرب)
+                # 3. استدعاء فارس نجم
                 if jk_rate >= 0.28 and (jk_rate - tr_rate) >= 0.05:
                     intuition_notes.append("👑فارس نجم")
                     intuition_bonus += 1.2
 
-                # 3. هدف المدرب الوحيد (مدرب قوي يشارك بحصان واحد فقط بسعر معقول)
+                # 4. هدف المدرب الوحيد
                 if trainer_counts.get(trainer, 0) == 1 and tr_rate >= 0.26 and cote_direct <= 18.0:
                     intuition_notes.append("🎯هدف مدرب")
                     intuition_bonus += 1.0
 
-                # 4. أسرع توقيت صامت
+                # 5. أسرع توقيت صامت
                 chrono = p.get("reductionKilometrique", 0) or 0
                 if best_chrono > 0 and chrono == best_chrono:
                     intuition_notes.append("🚀أسرع توقيت")
                     intuition_bonus += 1.2
 
-                # 5. تناغم الثنائي من الـ 150 يوماً
+                # 6. تناغم الثنائي
                 if pr_rate >= 0.30:
                     intuition_notes.append(f"🤝تناغم {pr_rate*100:.0f}%")
 
@@ -160,6 +188,7 @@ else:
                     "الرقم": num,
                     "الحصان": nom,
                     "السعر": cote_direct,
+                    "Écart (فارس/مدرب)": f"{jk_ec} / {tr_ec}",
                     "حدس الخبير": " + ".join(intuition_notes) if intuition_notes else "عادي",
                     "الديفيراج": d_code,
                     "النقاط الفنية": tech_score,
@@ -181,6 +210,5 @@ else:
                 else:
                     st.error(f"⛔ **لا تلعب (DO NOT BET)** — غياب الإشارات القوية (أقرب رقمين: {num1} - {num2})")
 
-            st.subheader("📊 جدول قراءة السباق")
+            st.subheader("📊 جدول قراءة السباق والـ Écart")
             st.dataframe(df, use_container_width=True, hide_index=True)
-
