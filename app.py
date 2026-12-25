@@ -4,9 +4,9 @@ import pandas as pd
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="رادار القيمة الهجين - Turf-App", page_icon="🎯", layout="centered")
-st.title("🎯 رادار القيمة التلقائي + البيانات الضخمة")
-st.caption("معادلات كاشف السباقات الدقيقة + تحليل 150 يوماً من بيانات PMU")
+st.set_page_config(page_title="حدس الخبير - Turf-App AI", page_icon="👁️", layout="centered")
+st.title("👁️ حدس الخبير - عقل المراهن المخضرم")
+st.caption("دمج معادلاتك الفنية + ذاكرة 150 يوماً + قراءة ما بين السطور")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
@@ -16,7 +16,7 @@ def smoothed_rate(df, col, target="is_placed", prior=0.22, weight=10):
     return ((stats["sum"] + (prior * weight)) / (stats["count"] + weight)).to_dict()
 
 @st.cache_resource
-def load_big_data_stats():
+def load_expert_memory():
     try:
         df_trot = pd.read_csv("trot_history.csv")
         df_trot["pair"] = df_trot["jockey"].astype(str) + "_" + df_trot["trainer"].astype(str)
@@ -30,18 +30,16 @@ def load_big_data_stats():
     except Exception:
         return ({}, {}, {}), ({}, {}, {})
 
-trot_stats, galop_stats = load_big_data_stats()
+trot_stats, galop_stats = load_expert_memory()
 
-def calc_sheets_g6(musique, cote_direct, cote_ref):
-    # ترجمة دقيقة لمعادلة G6 (نقاط الأداء والفوز وضغط السعر)
+def calc_perf_score(musique, cote_direct, cote_ref):
     m_str = str(musique) if musique else ""
     wins = len(re.findall(r"(?:^|[^0-9])1(?:[^0-9]|$)", m_str))
     win_bonus = min(4.5, wins * 0.7)
     price_bonus = 1.5 if (cote_direct > 0 and cote_ref > 0 and cote_direct < cote_ref * 0.85) else 0.0
     return round(min(10.0, 4.0 + win_bonus + price_bonus), 2)
 
-def calc_sheets_h6(musique):
-    # ترجمة دقيقة لمعادلة H6 (نقاط الفورمة الأخيرة من آخر سباقين)
+def calc_form_score(musique):
     m_str = str(musique) if musique else ""
     tokens = re.findall(r"([0-9D])[a-zA-Z()]+", m_str)
     score = 5.0
@@ -59,7 +57,7 @@ def calc_sheets_h6(musique):
         r2 = tokens[1]
         if r2 in ["1", "2", "3"]:
             score += 1.5
-    return round(min(10.0, max(3.0, score)), 2)
+    return round(min(10.0, max(3.0, score)), 2), tokens
 
 def fetch_json(url):
     try:
@@ -83,18 +81,29 @@ else:
     c_num = selected_c.get("numOrdre")
     is_trot = selected_c.get("discipline", "") in ["ATTELE", "MONTE"]
 
-    if st.button("🎯 تشغيل الرادار الهجين واستخراج الرقمين", use_container_width=True):
+    if st.button("👁️ قراءة السباق بحدس الخبير", use_container_width=True):
         participants = fetch_json(f"{BASE_DOMAIN}{BASE_PATH}{date_formatted}/R{r_num}/C{c_num}/participants").get("participants", [])
         if not participants:
             st.error("تعذر جلب بيانات المشاركين.")
         else:
+            active = [p for p in participants if p.get("statut") != "NON_PARTANT"]
             def_labels = {"DEFERRE_QUATRE": "D4", "DEFERRE_ANTERIEURS": "DA", "DEFERRE_POSTERIEURS": "DP", "PROTEGE_QUATRE": "P4"}
             def_bonus_map = {"D4": 1.5, "DA": 0.8, "DP": 0.8, "P4": 0.4}
-            rows = []
 
-            for p in participants:
-                if p.get("statut") == "NON_PARTANT":
-                    continue
+            # حساب أسرع توقيت في السباق لاكتشاف الفينيشور الصامت
+            chronos = sorted([p.get("reductionKilometrique", 0) for p in active if isinstance(p.get("reductionKilometrique"), (int, float)) and p.get("reductionKilometrique") > 0])
+            best_chrono = chronos[0] if chronos else 0
+
+            # عدد خيول كل مدرب في السباق لاكتشاف "هدف المدرب الوحيد"
+            trainer_counts = {}
+            for p in active:
+                tr = str(p.get("entraineur", ""))
+                trainer_counts[tr] = trainer_counts.get(tr, 0) + 1
+
+            rows = []
+            tr_map, jk_map, pr_map = trot_stats if is_trot else galop_stats
+
+            for p in active:
                 num = p.get("numPmu")
                 nom = p.get("nom", "")
                 jockey, trainer = str(p.get("driver", "")), str(p.get("entraineur", ""))
@@ -106,50 +115,72 @@ else:
                 cote_ref = p.get("rapportReference", {}).get("rapport", cote_direct)
                 cote_ref = cote_ref if isinstance(cote_ref, (int, float)) and cote_ref > 0 else cote_direct
 
-                # 1. حساب نقاط Google Sheets الخاصة بك (G6 و H6)
-                perf_pts = calc_sheets_g6(musique, cote_direct, cote_ref)
-                form_pts = calc_sheets_h6(musique)
-
-                # 2. حساب الديفيراج
+                perf_pts = calc_perf_score(musique, cote_direct, cote_ref)
+                form_pts, tokens = calc_form_score(musique)
                 d_code = def_labels.get(p.get("deferrage", ""), "-")
                 d_bonus = def_bonus_map.get(d_code, 0.0)
 
-                # 3. دعم البيانات الضخمة (150 يوماً) لكفاءة الثنائي
-                tr_map, jk_map, pr_map = trot_stats if is_trot else galop_stats
-                synergy_rate = pr_map.get(pair, 0.22)
-                big_data_bonus = round((synergy_rate - 0.22) * 10.0, 2)
+                tr_rate = tr_map.get(trainer, 0.22)
+                jk_rate = jk_map.get(jockey, 0.22)
+                pr_rate = pr_map.get(pair, 0.22)
+                big_data_bonus = round((pr_rate - 0.22) * 10.0, 2)
 
-                # 4. النقاط الفنية الإجمالية
-                tech_score = round(perf_pts + form_pts + d_bonus + big_data_bonus, 2)
+                # استخراج إشارات "حدس الخبير" (قراءة ما بين السطور)
+                intuition_notes = []
+                intuition_bonus = 0.0
 
-                # 5. الاحتمالية وقيمة الرهان (Value)
-                market_prob = (1.0 / cote_direct) * 100.0
-                value_index = round((tech_score / 20.0) * cote_direct, 2)
+                # 1. تمويه التحضير: آخر سباق سيء (0 أو D أو 6+) مع الدفع بـ D4 اليوم
+                if d_code == "D4" and tokens and tokens[0] in ["0", "D", "6", "7", "8", "9"]:
+                    intuition_notes.append("⚡D4 بعد تمويه")
+                    intuition_bonus += 1.5
+
+                # 2. استدعاء فارس نجم (كفاءة الفارس أعلى بكثير من المدرب)
+                if jk_rate >= 0.28 and (jk_rate - tr_rate) >= 0.05:
+                    intuition_notes.append("👑فارس نجم")
+                    intuition_bonus += 1.2
+
+                # 3. هدف المدرب الوحيد (مدرب قوي يشارك بحصان واحد فقط بسعر معقول)
+                if trainer_counts.get(trainer, 0) == 1 and tr_rate >= 0.26 and cote_direct <= 18.0:
+                    intuition_notes.append("🎯هدف مدرب")
+                    intuition_bonus += 1.0
+
+                # 4. أسرع توقيت صامت
+                chrono = p.get("reductionKilometrique", 0) or 0
+                if best_chrono > 0 and chrono == best_chrono:
+                    intuition_notes.append("🚀أسرع توقيت")
+                    intuition_bonus += 1.2
+
+                # 5. تناغم الثنائي من الـ 150 يوماً
+                if pr_rate >= 0.30:
+                    intuition_notes.append(f"🤝تناغم {pr_rate*100:.0f}%")
+
+                tech_score = round(perf_pts + form_pts + d_bonus + big_data_bonus + intuition_bonus, 2)
 
                 rows.append({
                     "الرقم": num,
                     "الحصان": nom,
                     "السعر": cote_direct,
-                    "الأداء (G6)": perf_pts,
-                    "الفورمة (H6)": form_pts,
+                    "حدس الخبير": " + ".join(intuition_notes) if intuition_notes else "عادي",
                     "الديفيراج": d_code,
-                    "التناغم (150d)": f"{synergy_rate*100:.0f}%",
                     "النقاط الفنية": tech_score,
-                    "قيمة (Value)": value_index,
                 })
 
             df = pd.DataFrame(rows).sort_values(by="النقاط الفنية", ascending=False)
             df.insert(0, "الترتيب", range(1, len(df) + 1))
 
-            st.subheader("🏆 أقوى رقمين والقرار")
+            st.subheader("🏆 خلاصة حدس الخبير")
             if len(df) >= 2:
                 top_two = df.head(2)
                 num1, num2 = int(top_two.iloc[0]["الرقم"]), int(top_two.iloc[1]["الرقم"])
                 sc1, sc2 = top_two.iloc[0]["النقاط الفنية"], top_two.iloc[1]["النقاط الفنية"]
-                if sc1 >= 12.5 and sc2 >= 11.5 and len(df) >= 7:
-                    st.success(f"✅ **العب (BET)** — الرقمان: **{num1} - {num2}** (قوة فنية عالية)")
-                else:
-                    st.error(f"⛔ **لا تلعب (DO NOT BET)** — تقارب النقاط أو ضعف الأداء (أقرب رقمين: {num1} - {num2})")
+                note1, note2 = top_two.iloc[0]["حدس الخبير"], top_two.iloc[1]["حدس الخبير"]
 
-            st.subheader("📊 جدول الترتيب الفني التلقائي")
+                if sc1 >= 13.0 and sc2 >= 11.8 and len(df) >= 7:
+                    st.success(f"✅ **العب (BET)** — الرقمان: **{num1} - {num2}**")
+                    st.info(f"💡 **سبب الحدس:** رقم **{num1}** ({note1}) | رقم **{num2}** ({note2})")
+                else:
+                    st.error(f"⛔ **لا تلعب (DO NOT BET)** — غياب الإشارات القوية (أقرب رقمين: {num1} - {num2})")
+
+            st.subheader("📊 جدول قراءة السباق")
             st.dataframe(df, use_container_width=True, hide_index=True)
+
