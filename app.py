@@ -5,9 +5,9 @@ import pandas as pd
 import requests
 import streamlit as st
 
-st.set_page_config(page_title="مصفوفة الثنائيات الذكية - Couplé Placé", page_icon="🎯", layout="centered")
-st.title("🎯 كاشف الثنائيات الذكي (Couplé Placé Pro)")
-st.caption("دمج التكرار التاريخي لـ 150 يوماً مع القوة السعرية الحية لتحديد الثنائي الذهبي")
+st.set_page_config(page_title="كاشف الثنائيات المحسوبة - Couplé Placé Pro", page_icon="🎯", layout="centered")
+st.title("🎯 كاشف الثنائيات المحسوبة (Couplé Placé Pro)")
+st.caption("اصطياد الثنائيات ذات التكرار التاريخي والقيمة السعرية المربحة بعيداً عن المفضلات المكشوفة")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
@@ -15,98 +15,68 @@ BASE_PATH = "/rest/client/61/programme/"
 @st.cache_resource
 def load_history_data():
     try:
-        df_trot = pd.read_csv("trot_history.csv")
-        df_galop = pd.read_csv("galop_history.csv")
-        return df_trot, df_galop
+        return pd.read_csv("trot_history.csv"), pd.read_csv("galop_history.csv")
     except Exception:
         return pd.DataFrame(), pd.DataFrame()
 
 df_trot_hist, df_galop_hist = load_history_data()
 
-def compute_smart_pairs(df, hippo_name, nb_partants, horse_info):
+def compute_calculated_pairs(df, hippo_name, nb_partants, horse_info):
     if df.empty:
         return [], []
-
     sub = df[df["is_placed"] == 1].copy()
     sub["num"] = pd.to_numeric(sub["num"], errors="coerce")
     sub = sub.dropna(subset=["num"])
     sub["num"] = sub["num"].astype(int)
+    sub["race_id"] = ((sub["num"].diff() < 0) | (sub["hippo"] != sub["hippo"].shift()) | (sub["nb_partants"] != sub["nb_partants"].shift())).cumsum()
 
-    sub["race_id"] = (
-        (sub["num"].diff() < 0)
-        | (sub["hippo"] != sub["hippo"].shift())
-        | (sub["nb_partants"] != sub["nb_partants"].shift())
-    ).cumsum()
-
-    hist_scores = {}
-    pair_counts = {}
-    hippo_counts = {}
+    hist_scores, pair_counts, hippo_counts = {}, {}, {}
     available_nums = set(horse_info.keys())
 
     for _, group in sub.groupby("race_id"):
         if len(group) < 2 or len(group) > 4:
             continue
         r_hippo = str(group["hippo"].iloc[0]).upper()
-        r_nb = int(group["nb_partants"].iloc[0])
-
-        if abs(r_nb - nb_partants) > 3:
+        if abs(int(group["nb_partants"].iloc[0]) - nb_partants) > 3:
             continue
-
         nums = sorted(list(set(group["num"].tolist())))
         for a, b in combinations(nums, 2):
             if a not in available_nums or b not in available_nums:
                 continue
-
             c1, c2 = horse_info[a]["cote"], horse_info[b]["cote"]
             if c1 > 45.0 or c2 > 45.0:
                 continue
-
             pair = (a, b)
             is_same_hippo = (hippo_name.upper() in r_hippo or r_hippo in hippo_name.upper()) and len(hippo_name) > 2
-            weight = 2.5 if is_same_hippo else 1.0
-
-            hist_scores[pair] = hist_scores.get(pair, 0.0) + weight
+            hist_scores[pair] = hist_scores.get(pair, 0.0) + (2.5 if is_same_hippo else 1.0)
             pair_counts[pair] = pair_counts.get(pair, 0) + 1
             if is_same_hippo:
                 hippo_counts[pair] = hippo_counts.get(pair, 0) + 1
 
-    active_pairs = []
-    surprise_pairs = []
-
+    calculated_pairs, longshot_pairs = [], []
     for pair, h_score in hist_scores.items():
         a, b = pair
         c1, c2 = horse_info[a]["cote"], horse_info[b]["cote"]
-        is_hot = (c1 <= 20.0 and c2 <= 20.0)
+        low_c, high_c = min(c1, c2), max(c1, c2)
+        is_calc = high_c <= 25.0
+        history_power = h_score ** 1.35
 
-        # معادلة القوة السعرية الهجينة: تكافئ الأسعار المنخفضة والمتوازنة وتمنع طغيان التكرار القديم على السعر الحي
-        avg_cote = (c1 + c2) / 2.0
-        max_cote = max(c1, c2)
-        price_factor = 18.0 / (avg_cote + (max_cote * 0.35))
-
-        # مكافأة النخبة السعرية (كلا الحصانين <= 10.5) التي حققت أعلى نسبة فوز
-        elite_bonus = 1.45 if (c1 <= 10.5 and c2 <= 10.5) else (1.15 if (c1 <= 15.0 and c2 <= 15.0) else 0.85)
-        smart_score = round(h_score * price_factor * elite_bonus, 2)
-
-        entry = {
-            "pair": pair,
-            "smart_score": smart_score,
-            "hist_score": h_score,
-            "total_hits": pair_counts.get(pair, 0),
-            "hippo_hits": hippo_counts.get(pair, 0),
-            "c1": c1,
-            "c2": c2,
-            "is_hot": is_hot,
-        }
-
-        if is_hot:
-            active_pairs.append(entry)
+        if low_c <= 5.5 and high_c <= 5.5:
+            val_mult, tag = 0.65, "📉 مفضل مكشوف"
+        elif (4.5 <= low_c <= 10.5 and 8.5 <= high_c <= 22.0) or (7.0 <= low_c <= 18.0 and 7.0 <= high_c <= 18.0):
+            val_mult, tag = 1.50, "💎 محسوب مثالي"
+        elif high_c <= 25.0:
+            val_mult, tag = 1.15, "🔥 نشط متوازن"
         else:
-            surprise_pairs.append(entry)
+            val_mult, tag = 0.70, "⚡ مفاجأة بعيدة"
 
-    active_pairs.sort(key=lambda x: (x["smart_score"], x["hippo_hits"], x["total_hits"]), reverse=True)
-    surprise_pairs.sort(key=lambda x: (x["smart_score"], x["total_hits"]), reverse=True)
+        smart_score = round(history_power * (14.0 / (((c1 + c2) / 2.0) + 4.0)) * val_mult, 2)
+        entry = {"pair": pair, "smart_score": smart_score, "total_hits": pair_counts.get(pair, 0), "hippo_hits": hippo_counts.get(pair, 0), "c1": c1, "c2": c2, "tag": tag}
+        (calculated_pairs if is_calc else longshot_pairs).append(entry)
 
-    return active_pairs, surprise_pairs
+    calculated_pairs.sort(key=lambda x: (x["smart_score"], x["total_hits"], x["hippo_hits"]), reverse=True)
+    longshot_pairs.sort(key=lambda x: (x["smart_score"], x["total_hits"]), reverse=True)
+    return calculated_pairs, longshot_pairs
 
 def fetch_json(url):
     try:
@@ -127,8 +97,7 @@ if not reunions:
     st.warning("لم يتم العثور على سباقات لهذا التاريخ.")
 else:
     reunion_options = {f"R{r.get('numOfficiel')} - {r.get('hippodrome', {}).get('libelleCourt', '')}": r for r in reunions}
-    selected_r_label = st.selectbox("اختر المضمار:", list(reunion_options.keys()))
-    selected_r = reunion_options[selected_r_label]
+    selected_r = reunion_options[st.selectbox("اختر المضمار:", list(reunion_options.keys()))]
     r_num = selected_r.get("numOfficiel")
     hippo_name = selected_r.get("hippodrome", {}).get("libelleCourt", "")
 
@@ -137,93 +106,46 @@ else:
     c_num = selected_c.get("numOrdre")
     is_trot = selected_c.get("discipline", "") in ["ATTELE", "MONTE"]
 
-    if st.button("🎯 تحليل السباق واستخراج الثنائي الذهبي", use_container_width=True):
+    if st.button("🎯 تحليل السباق واستخراج الثنائي المحسوب", use_container_width=True):
         participants = fetch_json(f"{BASE_DOMAIN}{BASE_PATH}{date_formatted}/R{r_num}/C{c_num}/participants").get("participants", [])
         if not participants:
             st.error("تعذر جلب بيانات المشاركين.")
         else:
             active = [p for p in participants if p.get("statut") != "NON_PARTANT"]
             nb_partants = len(active)
-            horse_info = {}
-            for p in active:
-                n = int(p.get("numPmu"))
-                c_val = p.get("dernierRapportDirect", {}).get("rapport", 50.0)
-                c_val = c_val if isinstance(c_val, (int, float)) and c_val > 0 else 50.0
-                rec_dist = p.get("handicapDistance", 0)
-                horse_info[n] = {"nom": p.get("nom", ""), "cote": c_val, "dist": rec_dist}
+            horse_info = {int(p.get("numPmu")): {"cote": p.get("dernierRapportDirect", {}).get("rapport", 50.0) if isinstance(p.get("dernierRapportDirect", {}).get("rapport"), (int, float)) and p.get("dernierRapportDirect", {}).get("rapport", 0) > 0 else 50.0} for p in active}
 
-            hist_df = df_trot_hist if is_trot else df_galop_hist
-            active_pairs, surprise_pairs = compute_smart_pairs(hist_df, hippo_name, nb_partants, horse_info)
-
+            calculated_pairs, longshot_pairs = compute_calculated_pairs(df_trot_hist if is_trot else df_galop_hist, hippo_name, nb_partants, horse_info)
             st.divider()
 
-            # 1. فحص أهلية السباق للرهان (8 مشاركين فأكثر + وجود ثنائيات نشطة قوية)
             if nb_partants < 8:
-                st.error(f"⛔ تجاوز السباق: عدد المشاركين ({nb_partants} خيول) أقل من 8 — رهان Couplé Placé غير متاح فعلياً (مراكز 1 و 2 فقط).")
-            elif not active_pairs:
-                st.error("⛔ تجاوز السباق: لا توجد ثنائيات نشطة سعرياً (جميع الأسعار مرتفعة جداً والسباق مفتوح للمفاجآت).")
+                st.error(f"⛔ تجاوز السباق: عدد المشاركين ({nb_partants} خيول) أقل من 8 — رهان Couplé Placé غير متاح فعلياً.")
+            elif not calculated_pairs:
+                st.error("⛔ تجاوز السباق: لا توجد ثنائيات محسوبة ذات قيمة وتكرار تاريخي كافٍ.")
             else:
-                top_pick = active_pairs[0]
+                top_pick = calculated_pairs[0]
                 a, b = top_pick["pair"]
-
-                # حساب الحصان المحوري (نقطة الارتكاز) من أفضل 5 ثنائيات نشطة
-                pivot_counter = Counter()
-                for item in active_pairs[:5]:
-                    pivot_counter[item["pair"][0]] += 1
-                    pivot_counter[item["pair"][1]] += 1
+                pivot_counter = Counter(num for item in calculated_pairs[:5] for num in item["pair"])
                 pivot_num, pivot_freq = pivot_counter.most_common(1)[0]
+                late_favs = [n for n, info in horse_info.items() if nb_partants >= 14 and n >= 14 and info["cote"] <= 8.0 and is_trot]
 
-                # تنبيه خاص لسباقات المسافة الإضافية (+25m) في التروت
-                late_favs = [
-                    n for n, info in horse_info.items()
-                    if nb_partants >= 14 and n >= 14 and info["cote"] <= 6.5 and is_trot
-                ]
-
-                # بطاقة القرار النهائي الواضحة
-                if top_pick["smart_score"] >= 3.2 or len(active_pairs) == 1:
-                    st.success(f"✅ رهان مؤكد (Couplé Placé): **{a} - {b}**")
+                if not is_trot:
+                    st.warning(f"⚠️ سباق عدو (Galop - ثقة منخفضة): الثنائي المحسوب **{a} - {b}** (يفضل الحذر أو الاكتفاء بسباقات Trot)")
+                elif top_pick["smart_score"] >= 2.8 or len(calculated_pairs) == 1:
+                    st.success(f"✅ رهان محسوب مؤكد (Couplé Placé): **{a} - {b}**")
                 else:
-                    st.warning(f"⚠️ سباق متقارب (حذر): المرشح الأول **{a} - {b}** (يفضل تقليل الرهان أو التجاوز)")
+                    st.warning(f"⚠️ سباق متقارب (حذر): المرشح المحسوب **{a} - {b}** (يفضل تقليل الرهان أو التجاوز)")
 
                 col1, col2, col3 = st.columns(3)
-                with col1:
-                    st.metric(
-                        label="🏆 الثنائي الذهبي #1",
-                        value=f"{a} - {b}",
-                        delta=f"أسعار: {top_pick['c1']} / {top_pick['c2']}"
-                    )
-                with col2:
-                    st.metric(
-                        label="🎯 الحصان المحوري (الارتكاز)",
-                        value=f"رقم {pivot_num}",
-                        delta=f"ظهر في {pivot_freq} من أفضل 5 ثنائيات"
-                    )
-                with col3:
-                    st.metric(
-                        label="📊 مؤشر القوة الذكي",
-                        value=f"{top_pick['smart_score']}",
-                        delta=f"تكرار {top_pick['total_hits']} مرة"
-                    )
+                col1.metric("💎 الثنائي المحسوب #1", f"{a} - {b}", f"أسعار: {top_pick['c1']} / {top_pick['c2']}")
+                col2.metric("🎯 الحصان المحوري", f"رقم {pivot_num}", f"ظهر في {pivot_freq} من أفضل 5")
+                col3.metric("📊 مؤشر القيمة", f"{top_pick['smart_score']}", f"تكرار {top_pick['total_hits']} مرة")
 
                 if late_favs:
-                    st.info(f"💡 تنبيه مسافة إضافية (+25m): انتبه للخيول ذات الأرقام الكبيرة والكوطة القوية اليوم: **{', '.join(map(str, late_favs))}**")
+                    st.markdown(f'<div dir="rtl" style="background-color:#e8f4fd;color:#0c5460;padding:12px;border-radius:8px;border-right:5px solid #17a2b8;margin-top:10px;">💡 <b>تنبيه مسافة إضافية (+25m):</b> انتبه للخيول ذات الأرقام الكبيرة والكوطة القوية اليوم: <b>{" - ".join(map(str, late_favs))}</b></div>', unsafe_allow_html=True)
 
-            # 2. عرض جدول أفضل 10 ثنائيات (النخبة النشطة أولاً)
-            combined_list = (active_pairs + surprise_pairs)[:10]
+            combined_list = (calculated_pairs + longshot_pairs)[:10]
             if combined_list:
-                table_rows = []
-                for rank, item in enumerate(combined_list, start=1):
-                    pa, pb = item["pair"]
-                    status = "🔥 نشط جداً" if item["is_hot"] else "⚡ قيمة ومفاجأة"
-                    table_rows.append({
-                        "الترتيب": rank,
-                        "الثنائي (Couplé Placé)": f"{pa} - {pb}",
-                        "مؤشر القوة الذكي": item["smart_score"],
-                        "تكرار في 150 يوم": f"{item['total_hits']} مرة",
-                        f"في {hippo_name}": f"{item['hippo_hits']} مرة",
-                        "أسعار الخيول اليوم": f"{item['c1']} / {item['c2']}",
-                        "التصنيف": status,
-                    })
-
-                st.subheader(f"📋 جدول ترتيب النخبة لسباق {hippo_name} ({nb_partants} مشارك)")
+                table_rows = [{"الترتيب": i, "الثنائي": f"{x['pair'][0]} - {x['pair'][1]}", "مؤشر القيمة": x["smart_score"], "تكرار 150 يوم": f"{x['total_hits']} مرة", f"في {hippo_name}": f"{x['hippo_hits']} مرة", "الأسعار": f"{x['c1']} / {x['c2']}", "التصنيف": x["tag"]} for i, x in enumerate(combined_list, 1)]
+                st.subheader(f"📋 جدول الثنائيات المحسوبة لسباق {hippo_name} ({nb_partants} مشارك)")
                 st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
