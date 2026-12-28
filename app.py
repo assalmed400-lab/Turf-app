@@ -7,7 +7,7 @@ import streamlit as st
 
 st.set_page_config(page_title="كاشف الثنائيات المحسوبة - Couplé Placé Pro", page_icon="🎯", layout="centered")
 st.title("🎯 كاشف الثنائيات المحسوبة (Couplé Placé Pro)")
-st.caption("اصطياد الثنائيات ذات التكرار التاريخي والقيمة السعرية المربحة بعيداً عن المفضلات المكشوفة")
+st.caption("التوازن الذكي بين التكرار التاريخي والقيمة السعرية المربحة (سقف 18.0)")
 
 BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
 BASE_PATH = "/rest/client/61/programme/"
@@ -44,7 +44,7 @@ def compute_calculated_pairs(df, hippo_name, nb_partants, horse_info):
             if a not in available_nums or b not in available_nums:
                 continue
             c1, c2 = horse_info[a]["cote"], horse_info[b]["cote"]
-            if c1 > 45.0 or c2 > 45.0:
+            if c1 > 40.0 or c2 > 40.0:
                 continue
             pair = (a, b)
             is_same_hippo = (hippo_name.upper() in r_hippo or r_hippo in hippo_name.upper()) and len(hippo_name) > 2
@@ -58,23 +58,23 @@ def compute_calculated_pairs(df, hippo_name, nb_partants, horse_info):
         a, b = pair
         c1, c2 = horse_info[a]["cote"], horse_info[b]["cote"]
         low_c, high_c = min(c1, c2), max(c1, c2)
-        is_calc = high_c <= 25.0
-        history_power = h_score ** 1.35
+        is_calc = high_c <= 18.0
+        history_power = h_score ** 1.30
 
         if low_c <= 5.5 and high_c <= 5.5:
-            val_mult, tag = 0.65, "📉 مفضل مكشوف"
-        elif (4.5 <= low_c <= 10.5 and 8.5 <= high_c <= 22.0) or (7.0 <= low_c <= 18.0 and 7.0 <= high_c <= 18.0):
-            val_mult, tag = 1.50, "💎 محسوب مثالي"
-        elif high_c <= 25.0:
+            val_mult, tag = 0.82, "📉 مفضل مدعوم"
+        elif (4.0 <= low_c <= 10.5 and 7.5 <= high_c <= 18.0) or (6.5 <= low_c <= 16.0 and 6.5 <= high_c <= 16.0):
+            val_mult, tag = 1.45, "💎 محسوب مثالي"
+        elif high_c <= 18.0:
             val_mult, tag = 1.15, "🔥 نشط متوازن"
         else:
-            val_mult, tag = 0.70, "⚡ مفاجأة بعيدة"
+            val_mult, tag = 0.65, "⚡ مفاجأة بعيدة"
 
-        smart_score = round(history_power * (14.0 / (((c1 + c2) / 2.0) + 4.0)) * val_mult, 2)
+        smart_score = round(history_power * (15.0 / (((c1 + c2) / 2.0) + 3.5)) * val_mult, 2)
         entry = {"pair": pair, "smart_score": smart_score, "total_hits": pair_counts.get(pair, 0), "hippo_hits": hippo_counts.get(pair, 0), "c1": c1, "c2": c2, "tag": tag}
         (calculated_pairs if is_calc else longshot_pairs).append(entry)
 
-    calculated_pairs.sort(key=lambda x: (x["smart_score"], x["total_hits"], x["hippo_hits"]), reverse=True)
+    calculated_pairs.sort(key=lambda x: (x["smart_score"], x["hippo_hits"], x["total_hits"]), reverse=True)
     longshot_pairs.sort(key=lambda x: (x["smart_score"], x["total_hits"]), reverse=True)
     return calculated_pairs, longshot_pairs
 
@@ -121,20 +121,21 @@ else:
             if nb_partants < 8:
                 st.error(f"⛔ تجاوز السباق: عدد المشاركين ({nb_partants} خيول) أقل من 8 — رهان Couplé Placé غير متاح فعلياً.")
             elif not calculated_pairs:
-                st.error("⛔ تجاوز السباق: لا توجد ثنائيات محسوبة ذات قيمة وتكرار تاريخي كافٍ.")
+                st.error("⛔ تجاوز السباق: لا توجد ثنائيات محسوبة ضمن سقف 18.0 بتكرار تاريخي كافٍ.")
             else:
                 top_pick = calculated_pairs[0]
                 a, b = top_pick["pair"]
+                second_txt = f" | البديل #2: **{calculated_pairs[1]['pair'][0]} - {calculated_pairs[1]['pair'][1]}**" if len(calculated_pairs) > 1 else ""
                 pivot_counter = Counter(num for item in calculated_pairs[:5] for num in item["pair"])
                 pivot_num, pivot_freq = pivot_counter.most_common(1)[0]
                 late_favs = [n for n, info in horse_info.items() if nb_partants >= 14 and n >= 14 and info["cote"] <= 8.0 and is_trot]
 
                 if not is_trot:
-                    st.warning(f"⚠️ سباق عدو (Galop - ثقة منخفضة): الثنائي المحسوب **{a} - {b}** (يفضل الحذر أو الاكتفاء بسباقات Trot)")
+                    st.warning(f"⚠️ سباق عدو (Galop - ثقة منخفضة): الثنائي المحسوب **{a} - {b}**{second_txt}")
                 elif top_pick["smart_score"] >= 2.8 or len(calculated_pairs) == 1:
-                    st.success(f"✅ رهان محسوب مؤكد (Couplé Placé): **{a} - {b}**")
+                    st.success(f"✅ رهان محسوب مؤكد (Couplé Placé): **{a} - {b}**{second_txt}")
                 else:
-                    st.warning(f"⚠️ سباق متقارب (حذر): المرشح المحسوب **{a} - {b}** (يفضل تقليل الرهان أو التجاوز)")
+                    st.warning(f"⚠️ سباق متقارب (حذر): المرشح المحسوب **{a} - {b}**{second_txt}")
 
                 col1, col2, col3 = st.columns(3)
                 col1.metric("💎 الثنائي المحسوب #1", f"{a} - {b}", f"أسعار: {top_pick['c1']} / {top_pick['c2']}")
@@ -149,3 +150,4 @@ else:
                 table_rows = [{"الترتيب": i, "الثنائي": f"{x['pair'][0]} - {x['pair'][1]}", "مؤشر القيمة": x["smart_score"], "تكرار 150 يوم": f"{x['total_hits']} مرة", f"في {hippo_name}": f"{x['hippo_hits']} مرة", "الأسعار": f"{x['c1']} / {x['c2']}", "التصنيف": x["tag"]} for i, x in enumerate(combined_list, 1)]
                 st.subheader(f"📋 جدول الثنائيات المحسوبة لسباق {hippo_name} ({nb_partants} مشارك)")
                 st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
+
