@@ -12,6 +12,14 @@ HEADERS = {
 }
 BASE_API = "https://" + "online.turfinfo.api" + ".pmu.fr/rest/client"
 
+def clean_person_name(name):
+    if not name or not isinstance(name, str):
+        return ""
+    s = name.upper().strip()
+    s = re.sub(r'^(MME|MLLE|M\.|MR|ASSO\.|STE\.|ENT\.|EC\.|ECURIE)\s+', '', s)
+    parts = [p for p in re.split(r'[\s\.\-\/]+', s) if len(p) > 2]
+    return parts[-1] if parts else s
+
 @st.cache_data
 def load_smart_db(discipline_group):
     filename = "trot_history.csv" if discipline_group == "TROT" else "galop_history.csv"
@@ -20,6 +28,8 @@ def load_smart_db(discipline_group):
         df.columns = [c.strip().lower() for c in df.columns]
         df['is_placed'] = pd.to_numeric(df['is_placed'], errors='coerce').fillna(0)
         df['chrono'] = pd.to_numeric(df['chrono'], errors='coerce').fillna(0)
+        df['j_clean'] = df['jockey'].astype(str).apply(clean_person_name)
+        df['t_clean'] = df['trainer'].astype(str).apply(clean_person_name)
         return df
     except Exception:
         return pd.DataFrame()
@@ -83,21 +93,21 @@ def get_track_and_human_dna(df, track_name, discipline):
     if df.empty:
         return jt_synergy, j_rate, t_rate, track_target_chrono
 
+    # استخدام كامل قاعدة البيانات للفرسان والمدربين لضمان عدم فقدان الإحصائيات في السباقات النادرة
+    jt_grp = df.groupby(['j_clean', 't_clean'])['is_placed'].agg(['count', 'mean'])
+    for (j, t), r in jt_grp.iterrows():
+        if j and t and r['count'] >= 2:
+            jt_synergy[(j, t)] = round(r['mean'] * 100, 1)
+
+    for col, target_dict in [('j_clean', j_rate), ('t_clean', t_rate)]:
+        grp = df.groupby(col)['is_placed'].agg(['count', 'mean'])
+        for k, r in grp.iterrows():
+            if k and r['count'] >= 3:
+                target_dict[k] = round(r['mean'] * 100, 1)
+
     disc_df = df[df['discipline'].astype(str).str.upper().str.contains(discipline.upper()[:4], na=False)]
     if disc_df.empty:
         disc_df = df
-
-    jt_grp = disc_df.groupby(['jockey', 'trainer'])['is_placed'].agg(['count', 'mean'])
-    for (j, t), r in jt_grp.iterrows():
-        if r['count'] >= 2:
-            jt_synergy[(str(j).upper().strip(), str(t).upper().strip())] = round(r['mean'] * 100, 1)
-
-    for col, target_dict in [('jockey', j_rate), ('trainer', t_rate)]:
-        grp = disc_df.groupby(col)['is_placed'].agg(['count', 'mean'])
-        for k, r in grp.iterrows():
-            if r['count'] >= 4:
-                target_dict[str(k).upper().strip()] = round(r['mean'] * 100, 1)
-
     t_placed = disc_df[(disc_df['hippo'].astype(str).str.upper().str.contains(track_name.upper()[:6], na=False)) & (disc_df['is_placed'] == 1) & (disc_df['chrono'] > 60000)]
     if not t_placed.empty:
         track_target_chrono = float(t_placed['chrono'].median())
@@ -116,12 +126,12 @@ def run_smart_money_radar(active_parts, discipline, jt_synergy, j_rate, t_rate, 
         form_pts, disq = analyze_stability(p.get("musique", ""))
         deferre = p.get("deferre", "FERRE")
         poids = p.get("handicapPoids", 600) / 10.0
-        driver = str(p.get("driver", p.get("jockey", ""))).upper().strip()
-        trainer = str(p.get("entraineur", "")).upper().strip()
+        j_clean = clean_person_name(str(p.get("driver", p.get("jockey", ""))))
+        t_clean = clean_person_name(str(p.get("entraineur", "")))
 
-        syn = jt_synergy.get((driver, trainer))
+        syn = jt_synergy.get((j_clean, t_clean))
         if syn is None:
-            syn = (j_rate.get(driver, 18.0) + t_rate.get(trainer, 18.0)) / 2.0
+            syn = round((j_rate.get(j_clean, 18.0) + t_rate.get(t_clean, 18.0)) / 2.0, 1)
 
         try:
             chrono = float(p.get("reductionKilometrique", 0) or 0)
@@ -167,7 +177,7 @@ def run_smart_money_radar(active_parts, discipline, jt_synergy, j_rate, t_rate, 
         else:
             c['signal'] = "مستقر"
 
-        human_pts = min(26.0, c['syn'] * 0.55)
+        human_pts = min(28.0, c['syn'] * 0.58)
         form_pts = min(24.0, c['form'] * 0.6) - (c['disq'] * 4.5)
 
         tech_pts = 0.0
@@ -201,14 +211,14 @@ def run_smart_money_radar(active_parts, discipline, jt_synergy, j_rate, t_rate, 
         msg = f"🚨 تم رصد فخ في المفضل الأول رقم {fav1['num']} -> تحويل الرهان إلى الورثة الأقوى!"
     elif has_smart_money:
         mode = "SNIPER_MODE"
-        msg = "🎯 وضع القناص: دمج قاعدة المفضلين مع تدفق الأموال الذكية!"
+        msg = "🎯 وضع القناص: دمج قاعدة المفضلين مع تدفق الأموال الذكية وتناغم 18K DB!"
     else:
         mode = "STANDARD"
         msg = "⚖️ وضع التوازن المنطقي: اختيار أقوى حصانين فنياً وبشرياً داخل النخبة (Cote ≤ 20)."
 
     return top7, mode, msg
 st.title("📡 رادار الأموال الذكية وكاشف الفخاخ")
-st.caption("مقارنة كوطة الصباح vs الحية + بصمة 18K DB + حماية المفضل الساحق")
+st.caption("مقارنة كوطة الصباح vs الحية + مطابقة الأسماء في 18K DB + حماية المفضل الساحق")
 
 date_input = st.text_input("تاريخ السباقات (DDMMYYYY):", value="29122026")
 prog = get_pmu_programme(date_input)
