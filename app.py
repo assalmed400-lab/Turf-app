@@ -1,153 +1,246 @@
-import datetime
-from collections import Counter
-from itertools import combinations
+import streamlit as st
 import pandas as pd
 import requests
-import streamlit as st
+import re
+from collections import Counter
 
-st.set_page_config(page_title="كاشف الثنائيات المحسوبة - Couplé Placé Pro", page_icon="🎯", layout="centered")
-st.title("🎯 كاشف الثنائيات المحسوبة (Couplé Placé Pro)")
-st.caption("التوازن الذكي بين التكرار التاريخي والقيمة السعرية المربحة (سقف 18.0)")
+st.set_page_config(page_title="Turf AI - Scenario & Pairs Engine", layout="centered")
 
-BASE_DOMAIN = "https://" + "online.turfinfo.api.pmu.fr"
-BASE_PATH = "/rest/client/61/programme/"
-
-@st.cache_resource
-def load_history_data():
+# --- 1. تحميل وقراءة قاعدة البيانات الضخمة (18K DB) ---
+@st.cache_data
+def load_history_data(discipline_group):
+    filename = "trot_history.csv" if discipline_group == "TROT" else "galop_history.csv"
     try:
-        return pd.read_csv("trot_history.csv"), pd.read_csv("galop_history.csv")
+        df = pd.read_csv(filename, low_memory=False)
+        df.columns = [c.strip().lower() for c in df.columns]
+        return df
     except Exception:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame()
 
-df_trot_hist, df_galop_hist = load_history_data()
+# --- 2. جلب السباقات الحية من PMU API ---
+def get_pmu_programme(date_str):
+    url = f"https://pmu.fr{date_str}"
+    try:
+        r = requests.get(url, timeout=10)
+        return r.json() if r.status_code == 200 else None
+    except Exception:
+        return None
 
-def compute_calculated_pairs(df, hippo_name, nb_partants, horse_info):
+def get_pmu_participants(date_str, r_num, c_num):
+    url = f"https://pmu.fr{date_str}/R{r_num}/C{c_num}/participants"
+    try:
+        r = requests.get(url, timeout=10)
+        return r.json().get("participants", []) if r.status_code == 200 else []
+    except Exception:
+        return []
+
+# --- 3. دوال تحليل الموسيقى والجاهزية الميدانية (0% Cote) ---
+def parse_musique(musique_str):
+    if not musique_str or not isinstance(musique_str, str):
+        return 0, 0, False
+    # استخراج المراكز الأخيرة (أرقام فقط)
+    places = [int(x) for x in re.findall(r'(\d+)[a-zA-Z]', musique_str[:12])]
+    disq_count = len(re.findall(r'D[a-zA-Z]', musique_str[:12]))
+    if not places:
+        return 0, disq_count, False
+    # حساب نقاط الاستقرار والسرعة من آخر 4 سباقات
+    recent = places[:4]
+    form_score = sum([10 if p == 1 else (7 if p == 2 else (5 if p == 3 else (2 if p <= 5 else 0))) for p in recent])
+    is_finisher = (len(recent) >= 2 and recent[0] <= 3 and recent[1] >= 5)
+    return form_score, disq_count, is_finisher
+# --- 4. المعادلة الأولى: رادار الثنائيات التاريخية من الـ 18 ألف سباق ---
+def compute_historical_pairs(df, track_name, discipline, num_runners, has_handicap):
+    pair_weights = Counter()
     if df.empty:
-        return [], []
-    sub = df[df["is_placed"] == 1].copy()
-    sub["num"] = pd.to_numeric(sub["num"], errors="coerce")
-    sub = sub.dropna(subset=["num"])
-    sub["num"] = sub["num"].astype(int)
-    sub["race_id"] = ((sub["num"].diff() < 0) | (sub["hippo"] != sub["hippo"].shift()) | (sub["nb_partants"] != sub["nb_partants"].shift())).cumsum()
+        return pair_weights
 
-    hist_scores, pair_counts, hippo_counts = {}, {}, {}
-    available_nums = set(horse_info.keys())
+    # تصفية مرنة للمضمار والتخصص
+    mask = pd.Series(True, index=df.index)
+    if 'hippodrome' in df.columns:
+        mask &= df['hippodrome'].astype(str).str.upper().str.contains(track_name.upper()[:6], na=False)
+    if 'discipline' in df.columns:
+        mask &= df['discipline'].astype(str).str.upper().str.contains(discipline.upper()[:4], na=False)
 
-    for _, group in sub.groupby("race_id"):
-        if len(group) < 2 or len(group) > 4:
-            continue
-        r_hippo = str(group["hippo"].iloc[0]).upper()
-        if abs(int(group["nb_partants"].iloc[0]) - nb_partants) > 3:
-            continue
-        nums = sorted(list(set(group["num"].tolist())))
-        for a, b in combinations(nums, 2):
-            if a not in available_nums or b not in available_nums:
-                continue
-            c1, c2 = horse_info[a]["cote"], horse_info[b]["cote"]
-            if c1 > 40.0 or c2 > 40.0:
-                continue
-            pair = (a, b)
-            is_same_hippo = (hippo_name.upper() in r_hippo or r_hippo in hippo_name.upper()) and len(hippo_name) > 2
-            hist_scores[pair] = hist_scores.get(pair, 0.0) + (2.5 if is_same_hippo else 1.0)
-            pair_counts[pair] = pair_counts.get(pair, 0) + 1
-            if is_same_hippo:
-                hippo_counts[pair] = hippo_counts.get(pair, 0) + 1
+    filtered = df[mask]
+    if len(filtered) < 50:  # توسيع البحث إذا كانت البيانات قليلة للمضمار
+        filtered = df[df['discipline'].astype(str).str.upper().str.contains(discipline.upper()[:4], na=False)] if 'discipline' in df.columns else df
 
-    calculated_pairs, longshot_pairs = [], []
-    for pair, h_score in hist_scores.items():
-        a, b = pair
-        c1, c2 = horse_info[a]["cote"], horse_info[b]["cote"]
-        low_c, high_c = min(c1, c2), max(c1, c2)
-        is_calc = high_c <= 18.0
-        history_power = h_score ** 1.30
+    # تحديد عمود معرف السباق والرقم والترتيب
+    race_col = next((c for c in ['id_course', 'course_id', 'date_course', 'race_id'] if c in filtered.columns), None)
+    num_col = next((c for c in ['numero', 'num', 'number'] if c in filtered.columns), None)
+    rank_col = next((c for c in ['classement', 'arrivee', 'place', 'rank'] if c in filtered.columns), None)
 
-        if low_c <= 5.5 and high_c <= 5.5:
-            val_mult, tag = 0.82, "📉 مفضل مدعوم"
-        elif (4.0 <= low_c <= 10.5 and 7.5 <= high_c <= 18.0) or (6.5 <= low_c <= 16.0 and 6.5 <= high_c <= 16.0):
-            val_mult, tag = 1.45, "💎 محسوب مثالي"
-        elif high_c <= 18.0:
-            val_mult, tag = 1.15, "🔥 نشط متوازن"
+    if race_col and num_col and rank_col:
+        top3 = filtered[pd.to_numeric(filtered[rank_col], errors='coerce').isin([1, 2, 3])]
+        for _, group in top3.groupby(race_col):
+            if abs(len(group) - 3) <= 1:
+                nums = sorted(pd.to_numeric(group[num_col], errors='coerce').dropna().astype(int).tolist())
+                for i in range(len(nums)):
+                    for j in range(i + 1, len(nums)):
+                        pair = (nums[i], nums[j])
+                        # إنصاف الأرقام الكبيرة في السباقات المزدحمة أو +25m
+                        boost = 1.35 if (num_runners >= 14 or has_handicap) and (nums[j] >= 11) else 1.0
+                        pair_weights[pair] += (1.0 * boost)
+
+    # تطبيع النقاط من 0 إلى 100
+    if pair_weights:
+        max_w = max(pair_weights.values())
+        for k in pair_weights:
+            pair_weights[k] = round((pair_weights[k] / max_w) * 100, 1)
+    return pair_weights
+
+# --- 5. المعادلة الثانية: محاكي سيناريو السباق وربط الأرقام ---
+def simulate_race_scenario(horses, discipline, is_autostart, has_handicap):
+    front_runners = 0
+    chaotic_horses = 0
+    for h in horses:
+        if h['disq'] >= 2:
+            chaotic_horses += 1
+        # تحديد الخيول المندفعة في المقدمة
+        if discipline in ["ATTELE", "MONTE"]:
+            if (is_autostart and h['num'] <= 5 and h['form'] >= 12) or (not has_handicap and h['deferre'] == "D4" and h['form'] >= 15):
+                front_runners += 1
         else:
-            val_mult, tag = 0.65, "⚡ مفاجأة بعيدة"
+            if h['num'] <= 5 and h['form'] >= 12:
+                front_runners += 1
 
-        smart_score = round(history_power * (15.0 / (((c1 + c2) / 2.0) + 3.5)) * val_mult, 2)
-        entry = {"pair": pair, "smart_score": smart_score, "total_hits": pair_counts.get(pair, 0), "hippo_hits": hippo_counts.get(pair, 0), "c1": c1, "c2": c2, "tag": tag}
-        (calculated_pairs if is_calc else longshot_pairs).append(entry)
+    # تحديد السيناريو الغالب
+    if chaotic_horses >= len(horses) * 0.45:
+        scenario = "CHAOTIC"
+        desc = "سباق فوضوي (كثرة الأخطاء/الاستبعاد) -> الأفضلية للاقتران بين أكثر حصانين استقراراً."
+    elif front_runners >= 4:
+        scenario = "FAST_PACE"
+        desc = "إيقاع ناري وحرب في المقدمة -> الأفضلية لاقتران حصان هجومي صامد مع حصان منقض من الخلف (+25m أو رقم كبير)."
+    else:
+        scenario = "TACTICAL"
+        desc = "إيقاع تكتيكي بطيء -> صعوبة العودة من الخلف؛ الأفضلية لاقتران حصانين في المقدمة (+0m أو أرقام صغيرة/متوسطة)."
 
-    calculated_pairs.sort(key=lambda x: (x["smart_score"], x["hippo_hits"], x["total_hits"]), reverse=True)
-    longshot_pairs.sort(key=lambda x: (x["smart_score"], x["total_hits"]), reverse=True)
-    return calculated_pairs, longshot_pairs
+    # حساب توافق كل ثنائي مع السيناريو المتوقع
+    scenario_scores = {}
+    for i in range(len(horses)):
+        for j in range(i + 1, len(horses)):
+            h1, h2 = horses[i], horses[j]
+            pair = tuple(sorted((h1['num'], h2['num'])))
+            base_fit = (h1['field_score'] + h2['field_score']) / 2.0
 
-def fetch_json(url):
-    try:
-        res = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-        return res.json() if res.status_code == 200 else {}
-    except Exception:
-        return {}
+            if scenario == "CHAOTIC":
+                # مكافأة انعدام الأخطاء
+                penalty = (h1['disq'] + h2['disq']) * 15
+                fit = base_fit + 20 - penalty
+            elif scenario == "FAST_PACE":
+                # اقتران متكامل: (مهاجم + منقض من الخلف)
+                one_front = (h1['role'] == "FRONT") != (h2['role'] == "FRONT")
+                one_closer = (h1['role'] == "CLOSER") or (h2['role'] == "CLOSER")
+                fit = base_fit + (25 if (one_front and one_closer) else -10)
+            else:  # TACTICAL
+                # اقتران المقدمة
+                both_front = (h1['role'] == "FRONT" and h2['role'] == "FRONT")
+                fit = base_fit + (25 if both_front else -12)
 
-if df_trot_hist.empty and df_galop_hist.empty:
-    st.error("⚠️ لم يتم العثور على ملفات البيانات التاريخية.")
+            scenario_scores[pair] = round(max(0, fit), 1)
+    return scenario, desc, scenario_scores
+# --- 6. واجهة المستخدم (Streamlit UI) ---
+st.title("🏇 محرك الثنائيات وسيناريو السباق")
+st.caption("تحليل 18K DB + محاكاة الإيقاع الميداني (0% Cote)")
+
+date_input = st.text_input("تاريخ السباقات (DDMMYYYY):", value="29122026")
+prog = get_pmu_programme(date_input)
+
+if not prog:
+    st.error("تعذر جلب برنامج السباقات. تأكد من التاريخ أو الاتصال.")
     st.stop()
 
-selected_date = st.date_input("اختر تاريخ السباق:", datetime.date.today())
-date_formatted = selected_date.strftime("%d%m%Y")
-reunions = fetch_json(BASE_DOMAIN + BASE_PATH + date_formatted).get("programme", {}).get("reunions", [])
+reunions = prog.get("programme", {}).get("reunions", [])
+reunion_map = {f"R{r['numExterne']} - {r.get('hippodrome', {}).get('libelleCourt', '')}": r for r in reunions}
+selected_r_label = st.selectbox("اختر الاجتماع (Réunion):", list(reunion_map.keys()))
+selected_r = reunion_map[selected_r_label]
+track_name = selected_r.get('hippodrome', {}).get('libelleCourt', '')
 
-if not reunions:
-    st.warning("لم يتم العثور على سباقات لهذا التاريخ.")
-else:
-    reunion_options = {f"R{r.get('numOfficiel')} - {r.get('hippodrome', {}).get('libelleCourt', '')}": r for r in reunions}
-    selected_r = reunion_options[st.selectbox("اختر المضمار:", list(reunion_options.keys()))]
-    r_num = selected_r.get("numOfficiel")
-    hippo_name = selected_r.get("hippodrome", {}).get("libelleCourt", "")
+courses = selected_r.get("courses", [])
+course_map = {f"C{c['numOrdre']} - {c['libelle']} ({c['discipline']})": c for c in courses}
+selected_c_label = st.selectbox("اختر السباق (Course):", list(course_map.keys()))
+selected_c = course_map[selected_c_label]
 
-    course_options = {f"C{c.get('numOrdre')} - {c.get('libelle', '')}": c for c in selected_r.get("courses", [])}
-    selected_c = course_options[st.selectbox("اختر السباق:", list(course_options.keys()))]
-    c_num = selected_c.get("numOrdre")
-    is_trot = selected_c.get("discipline", "") in ["ATTELE", "MONTE"]
+if st.button("🚀 تحليل السيناريو واستخراج الثنائي الذهبي", use_container_width=True):
+    discipline = selected_c.get("discipline", "ATTELE")
+    is_autostart = "AUTOSTART" in selected_c.get("conditions", "").upper()
+    raw_parts = get_pmu_participants(date_input, selected_r['numExterne'], selected_c['numOrdre'])
+    active_parts = [p for p in raw_parts if p.get("statut") == "PARTANT"]
 
-    if st.button("🎯 تحليل السباق واستخراج الثنائي المحسوب", use_container_width=True):
-        participants = fetch_json(f"{BASE_DOMAIN}{BASE_PATH}{date_formatted}/R{r_num}/C{c_num}/participants").get("participants", [])
-        if not participants:
-            st.error("تعذر جلب بيانات المشاركين.")
-        else:
-            active = [p for p in participants if p.get("statut") != "NON_PARTANT"]
-            nb_partants = len(active)
-            horse_info = {int(p.get("numPmu")): {"cote": p.get("dernierRapportDirect", {}).get("rapport", 50.0) if isinstance(p.get("dernierRapportDirect", {}).get("rapport"), (int, float)) and p.get("dernierRapportDirect", {}).get("rapport", 0) > 0 else 50.0} for p in active}
+    if len(active_parts) < 6:
+        st.warning("⛔ القرار: لا تراهن (NE PAS PARIER) - عدد المشاركين قليل جداً.")
+        st.stop()
 
-            calculated_pairs, longshot_pairs = compute_calculated_pairs(df_trot_hist if is_trot else df_galop_hist, hippo_name, nb_partants, horse_info)
-            st.divider()
+    # كشف مسافة الإعاقة +25m
+    distances = set(p.get("handicapDistance", 0) for p in active_parts)
+    has_handicap = len(distances) > 1
+    min_dist = min(distances)
 
-            if nb_partants < 8:
-                st.error(f"⛔ تجاوز السباق: عدد المشاركين ({nb_partants} خيول) أقل من 8 — رهان Couplé Placé غير متاح فعلياً.")
-            elif not calculated_pairs:
-                st.error("⛔ تجاوز السباق: لا توجد ثنائيات محسوبة ضمن سقف 18.0 بتكرار تاريخي كافٍ.")
+    # تجهيز بيانات الخيول الميدانية
+    horses = []
+    for p in active_parts:
+        num = p.get("numPmu")
+        musique = p.get("musique", "")
+        form, disq, is_finisher = parse_musique(musique)
+        deferre = p.get("deferre", "FERRE")
+        poids = p.get("handicapPoids", 600) / 10.0
+        dist = p.get("handicapDistance", 0)
+
+        # حساب الجاهزية الميدانية الفردية (بدون كوطة)
+        field_score = form * 2.5
+        if discipline in ["ATTELE", "MONTE"]:
+            if deferre == "DEFERRE_QUATRE":
+                field_score += 18
+                deferre_tag = "D4"
+            elif deferre in ["DEFERRE_ANTERIEURS", "DEFERRE_POSTERIEURS"]:
+                field_score += 10
+                deferre_tag = "D"
             else:
-                top_pick = calculated_pairs[0]
-                a, b = top_pick["pair"]
-                second_txt = f" | البديل #2: **{calculated_pairs[1]['pair'][0]} - {calculated_pairs[1]['pair'][1]}**" if len(calculated_pairs) > 1 else ""
-                pivot_counter = Counter(num for item in calculated_pairs[:5] for num in item["pair"])
-                pivot_num, pivot_freq = pivot_counter.most_common(1)[0]
-                late_favs = [n for n, info in horse_info.items() if nb_partants >= 14 and n >= 14 and info["cote"] <= 8.0 and is_trot]
+                deferre_tag = "F"
+        else:
+            deferre_tag = f"{poids}kg"
+            if poids <= 55.5:
+                field_score += 15
 
-                if not is_trot:
-                    st.warning(f"⚠️ سباق عدو (Galop - ثقة منخفضة): الثنائي المحسوب **{a} - {b}**{second_txt}")
-                elif top_pick["smart_score"] >= 2.8 or len(calculated_pairs) == 1:
-                    st.success(f"✅ رهان محسوب مؤكد (Couplé Placé): **{a} - {b}**{second_txt}")
-                else:
-                    st.warning(f"⚠️ سباق متقارب (حذر): المرشح المحسوب **{a} - {b}**{second_txt}")
+        # تحديد الدور التكتيكي للحصان في السباق
+        if (has_handicap and dist > min_dist) or is_finisher or (num >= 12 and len(active_parts) >= 14):
+            role = "CLOSER"
+        else:
+            role = "FRONT"
 
-                col1, col2, col3 = st.columns(3)
-                col1.metric("💎 الثنائي المحسوب #1", f"{a} - {b}", f"أسعار: {top_pick['c1']} / {top_pick['c2']}")
-                col2.metric("🎯 الحصان المحوري", f"رقم {pivot_num}", f"ظهر في {pivot_freq} من أفضل 5")
-                col3.metric("📊 مؤشر القيمة", f"{top_pick['smart_score']}", f"تكرار {top_pick['total_hits']} مرة")
+        horses.append({
+            "num": num, "nom": p.get("nom", ""), "form": form, "disq": disq,
+            "deferre": deferre_tag, "field_score": field_score, "role": role
+        })
 
-                if late_favs:
-                    st.markdown(f'<div dir="rtl" style="background-color:#e8f4fd;color:#0c5460;padding:12px;border-radius:8px;border-right:5px solid #17a2b8;margin-top:10px;">💡 <b>تنبيه مسافة إضافية (+25m):</b> انتبه للخيول ذات الأرقام الكبيرة والكوطة القوية اليوم: <b>{" - ".join(map(str, late_favs))}</b></div>', unsafe_allow_html=True)
+    # تشغيل المعادلة 1 (قاعدة البيانات) والمعادلة 2 (محاكي السيناريو)
+    db_group = "TROT" if discipline in ["ATTELE", "MONTE"] else "GALOP"
+    df_hist = load_history_data(db_group)
+    db_pairs = compute_historical_pairs(df_hist, track_name, discipline, len(active_parts), has_handicap)
+    scenario, scenario_desc, scen_pairs = simulate_race_scenario(horses, discipline, is_autostart, has_handicap)
 
-            combined_list = (calculated_pairs + longshot_pairs)[:10]
-            if combined_list:
-                table_rows = [{"الترتيب": i, "الثنائي": f"{x['pair'][0]} - {x['pair'][1]}", "مؤشر القيمة": x["smart_score"], "تكرار 150 يوم": f"{x['total_hits']} مرة", f"في {hippo_name}": f"{x['hippo_hits']} مرة", "الأسعار": f"{x['c1']} / {x['c2']}", "التصنيف": x["tag"]} for i, x in enumerate(combined_list, 1)]
-                st.subheader(f"📋 جدول الثنائيات المحسوبة لسباق {hippo_name} ({nb_partants} مشارك)")
-                st.dataframe(pd.DataFrame(table_rows), use_container_width=True, hide_index=True)
+    # دمج المعادلتين (50% تاريخ + 50% سيناريو وميدان)
+    final_ranking = []
+    for pair, s_score in scen_pairs.items():
+        h_score = db_pairs.get(pair, 35.0)  # قيمة افتراضية متوازنة إذا لم يتوفر تطابق كافٍ
+        total = round((h_score * 0.45) + (s_score * 0.55), 1)
+        final_ranking.append((pair, total, h_score, s_score))
 
+    final_ranking.sort(key=lambda x: x[1], reverse=True)
+    best_pair, best_total, best_hist, best_scen = final_ranking[0]
+    second_total = final_ranking[1][1]
+
+    # عرض السيناريو والقرار النهائي الحاسم
+    st.info(f"**السيناريو المتوقع للسباق:** {scenario_desc}")
+
+    # شرط الأمان: لا نراهن إلا إذا كان هناك تفوق واضح للثنائي ولا يوجد فوضى عارمة
+    confidence_gap = best_total - second_total
+    if scenario == "CHAOTIC" and best_total < 55:
+        st.error("🛑 القرار النهائي: لا تراهن (NE PAS PARIER) — سباق فوضوي وغير مستقر.")
+    elif best_total < 52 or confidence_gap < 1.2:
+        st.warning(f"⚠️ القرار النهائي: لا تراهن (NE PAS PARIER) — التقارب شديد ولا يوجد ثنائي حاسم (أقرب ثنائي: {best_pair[0]} - {best_pair[1]}).")
+    else:
+        bet_type = "2sur4 / Couplé Placé" if (len(active_parts) >= 14 or has_handicap) else "Couplé Placé / Gagnant"
+        st.success(f"✅ القرار النهائي: راهن الآن (PARIER) — نوع الرهان: **{bet_type}**")
+        st.markdown(f"## 🎯 الثنائي الذهبي: **{best_pair[0]}  -  {best_pair[1]}**")
+        st.caption(f"قوة التوافق الإجمالية: {best_total}% | تطابق التاريخ (18K DB): {best_hist}% | توافق السيناريو: {best_scen}%")
