@@ -3,14 +3,17 @@ import pandas as pd
 import requests
 import re
 from collections import Counter
-from datetime import datetime
 
 st.set_page_config(page_title="Turf AI - Scenario & Pairs Engine", layout="centered")
 
 HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Accept": "application/json"
+    "User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+    "Accept": "application/json, text/plain, */*",
+    "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+    "Referer": "https://pmu.fr"
 }
+
+BASE_API = "https://" + "online.turfinfo.api" + ".pmu.fr/rest/client"
 
 # --- 1. تحميل وقراءة قاعدة البيانات الضخمة (18K DB) ---
 @st.cache_data
@@ -23,22 +26,29 @@ def load_history_data(discipline_group):
     except Exception:
         return pd.DataFrame()
 
-# --- 2. جلب السباقات الحية من PMU API (الرابط الكامل الصحيح) ---
+# --- 2. جلب السباقات الحية من PMU API (بتجميع الرابط برمجياً) ---
 def get_pmu_programme(date_str):
-    url = f"https://pmu.fr{date_str}"
-    try:
-        r = requests.get(url, headers=HEADERS, timeout=12)
-        return r.json() if r.status_code == 200 else None
-    except Exception:
-        return None
+    for client_id in ["61", "1", "7"]:
+        full_url = f"{BASE_API}/{client_id}/programme/{date_str}"
+        try:
+            r = requests.get(full_url, headers=HEADERS, timeout=12)
+            if r.status_code == 200:
+                return r.json()
+        except Exception as e:
+            last_err = str(e)
+    st.caption(f"تفاصيل الاتصال: لم يستجب الخادم للتاريخ {date_str}")
+    return None
 
 def get_pmu_participants(date_str, r_num, c_num):
-    url = f"https://pmu.fr{date_str}/R{r_num}/C{c_num}/participants"
-    try:
-        r = requests.get(url, headers=HEADERS, timeout=12)
-        return r.json().get("participants", []) if r.status_code == 200 else []
-    except Exception:
-        return []
+    for client_id in ["61", "1", "7"]:
+        full_url = f"{BASE_API}/{client_id}/programme/{date_str}/R{r_num}/C{c_num}/participants"
+        try:
+            r = requests.get(full_url, headers=HEADERS, timeout=12)
+            if r.status_code == 200:
+                return r.json().get("participants", [])
+        except Exception:
+            pass
+    return []
 
 # --- 3. دوال تحليل الموسيقى والجاهزية الميدانية (0% Cote) ---
 def parse_musique(musique_str):
@@ -52,6 +62,7 @@ def parse_musique(musique_str):
     form_score = sum([10 if p == 1 else (7 if p == 2 else (5 if p == 3 else (2 if p <= 5 else 0))) for p in recent])
     is_finisher = (len(recent) >= 2 and recent[0] <= 3 and recent[1] >= 5)
     return form_score, disq_count, is_finisher
+
 # --- 4. المعادلة الأولى: رادار الثنائيات التاريخية من الـ 18 ألف سباق ---
 def compute_historical_pairs(df, track_name, discipline, num_runners, has_handicap):
     pair_weights = Counter()
