@@ -3,7 +3,7 @@ import pandas as pd
 import requests
 import re
 
-st.set_page_config(page_title="Turf AI - Smart Money & Bomb Hunter", layout="centered")
+st.set_page_config(page_title="Turf AI - Pure Field & Bomb Hunter", layout="centered")
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
@@ -121,7 +121,7 @@ def get_track_and_human_dna(df, track_name, discipline):
 
     return jt_synergy, j_rate, t_rate, track_target_chrono
 
-def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy, j_rate, t_rate, track_chrono):
+def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy, j_rate, t_rate, track_chrono):
     all_horses = []
     for p in active_parts:
         live_c, ref_c, drop_pct = extract_odds_movement(p)
@@ -138,16 +138,27 @@ def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy
 
         syn = jt_synergy.get((j_clean, t_clean))
         if syn is None:
-            syn = round((j_rate.get(j_clean, 18.0) + t_rate.get(t_clean, 18.0)) / 2.0, 1)
+            base_j = j_rate.get(j_clean, 36.0 if j_clean in ELITE_DRIVERS else 18.0)
+            base_t = t_rate.get(t_clean, 20.0)
+            syn = round((base_j + base_t) / 2.0, 1)
+        elif j_clean in ELITE_DRIVERS and syn < 32.0:
+            syn = 34.0
 
         try:
             chrono = float(p.get("reductionKilometrique", 0) or 0)
         except Exception:
             chrono = 0.0
 
+        if drop_pct >= 12.0:
+            sig = f"هبطت (-{drop_pct}%)"
+        elif drop_pct <= -12.0:
+            sig = f"ارتفعت (+{abs(drop_pct)}%)"
+        else:
+            sig = "مستقرة"
+
         all_horses.append({
             "num": num, "nom": nom, "cote": live_c, "ref_cote": ref_c,
-            "drop_pct": drop_pct, "form": form_pts, "disq": disq,
+            "signal": sig, "form": form_pts, "disq": disq,
             "has_class": has_class, "deferre": deferre, "poids": poids,
             "syn": syn, "chrono": chrono, "j_clean": j_clean
         })
@@ -155,6 +166,7 @@ def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy
     valid_chronos = sorted([h['chrono'] for h in all_horses if h['chrono'] > 60000])
     top3_chrono_limit = valid_chronos[min(2, len(valid_chronos) - 1)] if valid_chronos else 0
 
+    # --- المرحلة 1: نخبة المفضلين (Cote <= 20) بتقييم ميداني نقي (0 نقاط لحركة الكوطة) ---
     elite_pool = [h for h in all_horses if h['cote'] <= 20.0]
     elite_pool.sort(key=lambda x: x['cote'])
     top7 = elite_pool[:7]
@@ -163,71 +175,65 @@ def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy
         return [], None, "LOCKDOWN", "سباق مفتوح جداً (أقل من 4 خيول كوطتها تحت 20)."
 
     fav1 = top7[0]
-    fav1_is_trap = (fav1['disq'] >= 2 and fav1['drop_pct'] < -15.0) or (fav1['disq'] >= 3) or (fav1['drop_pct'] <= -40.0)
+    fav1_is_trap = (fav1['disq'] >= 3) or (fav1['disq'] >= 2 and fav1['form'] < 12.0)
 
     for c in top7:
+        # 1) نقاط الكوطة الثابتة داخل النخبة (بحد أقصى 32)
         if c['cote'] <= 2.5:
             base_cote = 32.0
-        elif c['cote'] <= 4.5:
-            base_cote = 26.0
+        elif c['cote'] <= 5.0:
+            base_cote = 27.0
         else:
-            base_cote = max(4.0, 25.0 - (c['cote'] * 1.05))
+            base_cote = max(5.0, 26.0 - (c['cote'] * 1.05))
 
-        smart_bonus = 0.0
-        if c['drop_pct'] >= 15.0:
-            smart_bonus = 15.0
-            c['signal'] = f"🔥 أموال ذكية (-{c['drop_pct']}%)"
-        elif c['drop_pct'] >= 7.0:
-            smart_bonus = 8.0
-            c['signal'] = f"📈 دعم قوي (-{c['drop_pct']}%)"
-        elif c['cote'] > 3.5 and c['drop_pct'] <= -15.0:
-            smart_bonus = -10.0
-            c['signal'] = f"⚠️ تراجع ({abs(c['drop_pct'])}%)"
-        elif c['cote'] <= 3.5 and c['drop_pct'] <= -35.0:
-            smart_bonus = -15.0
-            c['signal'] = f"🚨 هروب أموال ({abs(c['drop_pct'])}%)"
-        else:
-            c['signal'] = "مستقر"
+        # 2) نقاط التناغم البشري (18K DB + حماية النخبة) بحد أقصى 30
+        human_pts = min(30.0, c['syn'] * 0.62)
 
-        human_pts = min(28.0, c['syn'] * 0.58)
-        form_pts = min(24.0, c['form'] * 0.6) - (c['disq'] * 4.5)
+        # 3) نقاط الموسيقى والاستقرار الميداني بحد أقصى 26
+        form_pts = min(26.0, c['form'] * 0.68) - (c['disq'] * 4.5)
 
+        # 4) الجاهزية الميدانية (D4 / الوزن) + السرعة القياسية بحد أقصى 16
         tech_pts = 0.0
         if discipline in ["ATTELE", "MONTE"]:
             if c['deferre'] == "DEFERRE_QUATRE":
-                tech_pts += 9.0
+                tech_pts += 10.0
                 c['tag'] = "D4"
             elif c['deferre'] in ["DEFERRE_ANTERIEURS", "DEFERRE_POSTERIEURS"]:
-                tech_pts += 4.5
+                tech_pts += 5.0
                 c['tag'] = "D"
             else:
                 c['tag'] = "Ferré"
         else:
             c['tag'] = f"{c['poids']}kg"
             if c['poids'] <= 56.0:
-                tech_pts += 8.0
+                tech_pts += 9.0
 
         if (top3_chrono_limit > 0 and 0 < c['chrono'] <= top3_chrono_limit) or (track_chrono > 0 and 0 < c['chrono'] < track_chrono):
             tech_pts += 6.0
 
-        trap_pen = -22.0 if (c['num'] == fav1['num'] and fav1_is_trap) else 0.0
-        score = base_cote + smart_bonus + human_pts + form_pts + tech_pts + trap_pen
+        # تعزيز الصف الأول في سباقات Autostart
+        if is_autostart and 1 <= c['num'] <= 6:
+            tech_pts += 4.0
+
+        trap_pen = -20.0 if (c['num'] == fav1['num'] and fav1_is_trap) else 0.0
+        score = base_cote + human_pts + form_pts + tech_pts + trap_pen
         c['radar_score'] = round(min(99.0, max(0.0, score)), 1)
 
     top7.sort(key=lambda x: x['radar_score'], reverse=True)
 
+    # --- المرحلة 2: صائد القنابل التكتيكي (خارج الكوطة 20 بشروط ميدانية حديدية) ---
     bomb_candidate = None
     outsiders = [h for h in all_horses if 20.0 < h['cote'] <= 75.0]
     best_bomb_score = 0
 
     for o in outsiders:
         is_fast = (top3_chrono_limit > 0 and 0 < o['chrono'] <= top3_chrono_limit)
-        is_elite_driver = (o['j_clean'] in ELITE_DRIVERS) or (o['syn'] >= 28.0)
+        is_elite_driver = (o['j_clean'] in ELITE_DRIVERS) or (o['syn'] >= 30.0)
         is_good_draw = is_autostart and (1 <= o['num'] <= 6 or o['num'] in (9, 10))
         is_unshod = (o['deferre'] in ("DEFERRE_QUATRE", "DEFERRE_POSTERIEURS", "DEFERRE_ANTERIEURS"))
 
         if o['has_class'] and ((is_fast and (is_elite_driver or is_good_draw)) or (is_elite_driver and is_good_draw and is_unshod)):
-            b_score = (20 if is_fast else 0) + (15 if is_elite_driver else 0) + (12 if is_good_draw else 0) + (10 if is_unshod else 0) + (o['syn'] * 0.4)
+            b_score = (20 if is_fast else 0) + (16 if is_elite_driver else 0) + (12 if is_good_draw else 0) + (10 if is_unshod else 0) + (o['syn'] * 0.4)
             if b_score > best_bomb_score:
                 best_bomb_score = b_score
                 o['tag'] = "D4/D" if is_unshod else "Ferré"
@@ -239,14 +245,14 @@ def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy
         msg = f"💣 تم التقاط قنبلة تكتيكية رقم {bomb_candidate['num']} (كوطة {bomb_candidate['cote']}) — {bomb_candidate['bomb_reason']}!"
     elif fav1_is_trap:
         mode = "FAVORITE_TRAP"
-        msg = f"🚨 تم رصد فخ في المفضل الأول رقم {fav1['num']} -> تحويل الرهان إلى الورثة الأقوى!"
+        msg = f"🚨 تم رصد فخ ميداني في المفضل الأول رقم {fav1['num']} (أخطاء متكررة) -> تحويل الرهان إلى الورثة الأقوى!"
     else:
-        mode = "SNIPER_MODE"
-        msg = "🎯 وضع القناص المنضبط: أقوى حصانين فنياً وبشرياً داخل النخبة (Cote ≤ 20)."
+        mode = "STANDARD"
+        msg = "⚖️ التقييم الميداني النقي (بدون تضليل حركة الكوطة): أقوى حصانين فنياً وبشرياً داخل النخبة (Cote ≤ 20)."
 
     return top7, bomb_candidate if mode == "BOMB_HUNTER" else None, mode, msg
-st.title("📡 رادار الأموال الذكية + صائد القنابل")
-st.caption("نخبة المفضلين (Cote ≤ 20) + كاشف الفخاخ + صائد القنابل التكتيكي (18K DB)")
+st.title("🏇 مصفاة النخبة + صائد القنابل")
+st.caption("تقييم ميداني نقي (18K DB + الموسيقى + D4 + Autostart) بدون تضليل حركة السوق")
 
 date_input = st.text_input("تاريخ السباقات (DDMMYYYY):", value="30122026")
 prog = get_pmu_programme(date_input)
@@ -266,9 +272,12 @@ course_map = {f"C{c['numOrdre']} - {c['libelle']} ({c['discipline']})": c for c 
 selected_c_label = st.selectbox("اختر السباق (Course):", list(course_map.keys()))
 selected_c = course_map[selected_c_label]
 
-if st.button("🛰️ مسح السوق وصيد القنابل", use_container_width=True):
+if st.button("🎯 تحليل المفضلين وصيد القنابل", use_container_width=True):
     discipline = selected_c.get("discipline", "ATTELE")
-    is_autostart = "AUTOSTART" in selected_c.get("conditions", "").upper()
+    # كشف Autostart من جميع الحقول الممكنة
+    full_info = f"{selected_c.get('conditions', '')} {selected_c.get('parcours', '')} {selected_c.get('libelle', '')}".upper()
+    is_autostart = "AUTOSTART" in full_info
+
     raw_parts = get_pmu_participants(date_input, selected_r['numExterne'], selected_c['numOrdre'])
     active_parts = [p for p in raw_parts if p.get("statut") == "PARTANT"]
 
@@ -280,7 +289,7 @@ if st.button("🛰️ مسح السوق وصيد القنابل", use_container_
     df_hist = load_smart_db(db_group)
     jt_synergy, j_rate, t_rate, track_chrono = get_track_and_human_dna(df_hist, track_name, discipline)
 
-    ranked, bomb, mode, msg = run_radar_and_bomb_hunter(
+    ranked, bomb, mode, msg = run_pure_field_and_bomb_hunter(
         active_parts, discipline, is_autostart, jt_synergy, j_rate, t_rate, track_chrono
     )
 
@@ -297,28 +306,28 @@ if st.button("🛰️ مسح السوق وصيد القنابل", use_container_
         else:
             st.success("✅ القرار النهائي: راهن الآن (PARIER) — الاستراتيجية: **Couplé Placé / 2sur4 (قاعدة + قنبلة)**")
             st.markdown(f"## 💣 الثنائي المتفجر: **{h1['num']}  -  {bomb['num']}**")
-            st.write(f"• **القاعدة رقم {h1['num']} ({h1['nom']})**: كوطة `{h1['cote']}` | قوة الرادار: **{h1['radar_score']}%** | {h1['tag']} | تناغم DB: `{h1['syn']}%`")
+            st.write(f"• **القاعدة رقم {h1['num']} ({h1['nom']})**: كوطة `{h1['cote']}` | قوة ميدانية: **{h1['radar_score']}%** | {h1['tag']} | تناغم DB: `{h1['syn']}%`")
             st.write(f"• **القنبلة رقم {bomb['num']} ({bomb['nom']})**: كوطة **`{bomb['cote']}`** | **{bomb['bomb_reason']}** | {bomb['tag']} | تناغم DB: `{bomb['syn']}%`")
     else:
         h2 = ranked[1]
         if h1['radar_score'] < 48.0 or h2['radar_score'] < 45.0:
-            st.warning(f"⚠️ القرار النهائي: لا تراهن (NE PAS PARIER) — إشارات السوق ضعيفة (أقرب ثنائي: {h1['num']} - {h2['num']}).")
+            st.warning(f"⚠️ القرار النهائي: لا تراهن (NE PAS PARIER) — السباق غير واضح (أقرب ثنائي: {h1['num']} - {h2['num']}).")
         else:
             bet_type = "Couplé Placé / 2sur4" if len(active_parts) >= 14 else "Couplé Placé / Gagnant"
             st.success(f"✅ القرار النهائي: راهن الآن (PARIER) — الاستراتيجية: **{bet_type}**")
             st.markdown(f"## 🎯 الثنائي المختار: **{h1['num']}  -  {h2['num']}**")
-            st.write(f"• **رقم {h1['num']} ({h1['nom']})**: كوطة `{h1['cote']}` (صباحاً `{h1['ref_cote']}`) | **{h1['signal']}** | قوة الرادار: **{h1['radar_score']}%** | {h1['tag']} | تناغم DB: `{h1['syn']}%`")
-            st.write(f"• **رقم {h2['num']} ({h2['nom']})**: كوطة `{h2['cote']}` (صباحاً `{h2['ref_cote']}`) | **{h2['signal']}** | قوة الرادار: **{h2['radar_score']}%** | {h2['tag']} | تناغم DB: `{h2['syn']}%`")
+            st.write(f"• **رقم {h1['num']} ({h1['nom']})**: كوطة `{h1['cote']}` | قوة ميدانية: **{h1['radar_score']}%** | {h1['tag']} | تناغم DB: `{h1['syn']}%`")
+            st.write(f"• **رقم {h2['num']} ({h2['nom']})**: كوطة `{h2['cote']}` | قوة ميدانية: **{h2['radar_score']}%** | {h2['tag']} | تناغم DB: `{h2['syn']}%`")
 
-    with st.expander("📊 رادار النخبة الكامل (تحليل الكوطة الصباحية vs الحية)"):
+    with st.expander("📊 ترتيب نخبة المفضلين (Cote ≤ 20)"):
         table_data = [
             {
                 "الرقم": c['num'],
                 "الحصان": c['nom'],
-                "صباحاً": c['ref_cote'],
-                "الآن": c['cote'],
-                "حركة المال": c['signal'],
-                "قوة الرادار %": c['radar_score'],
+                "الكوطة": c['cote'],
+                "حركة السوق": c['signal'],
+                "القوة الميدانية %": c['radar_score'],
+                "الجاهزية": c['tag'],
                 "تناغم DB %": c['syn']
             }
             for c in ranked
