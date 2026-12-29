@@ -72,7 +72,7 @@ def evaluate_musique(musique_str):
         pts = 10.0 if p == 1 else (7.5 if p == 2 else (5.5 if p == 3 else (3.0 if p <= 5 else 0.0)))
         score += pts * weights[idx]
     return round(score, 1), disq
-# --- 4. استخراج التناغم البشري والسرعة القياسية من الـ 18K DB ---
+# --- 4. استخراج التناغم والسرعة القياسية من الـ 18K DB ---
 def get_db_metrics(df, discipline):
     jt_synergy = {}
     j_rate = {}
@@ -111,12 +111,10 @@ def rank_elite_favorites(active_parts, discipline, jt_synergy, j_rate, t_rate):
         driver = str(p.get("driver", p.get("jockey", ""))).upper().strip()
         trainer = str(p.get("entraineur", "")).upper().strip()
 
-        # استخراج التناغم البشري من قاعدة البيانات الضخمة
         syn = jt_synergy.get((driver, trainer))
         if syn is None:
             syn = (j_rate.get(driver, 18.0) + t_rate.get(trainer, 18.0)) / 2.0
 
-        # استخراج أفضل سرعة قياسية (chrono) إن وجدت في بيانات PMU
         raw_chrono = p.get("reductionKilometrique", 0) or 0
         try:
             chrono_val = float(raw_chrono)
@@ -129,7 +127,7 @@ def rank_elite_favorites(active_parts, discipline, jt_synergy, j_rate, t_rate):
             "syn": syn, "chrono": chrono_val
         })
 
-    # الخطوة 1: حصر الدائرة في أقل 7 خيول كوطة بشرط ألا تتعدى الكوطة 20.0
+    # حصر الدائرة في أقل 7 خيول كوطة بشرط ألا تتعدى الكوطة 20.0
     valid_favs = [c for c in candidates if 1.0 < c['cote'] <= 20.0]
     valid_favs.sort(key=lambda x: x['cote'])
     top_pool = valid_favs[:7]
@@ -137,22 +135,20 @@ def rank_elite_favorites(active_parts, discipline, jt_synergy, j_rate, t_rate):
     if len(top_pool) < 4:
         return [], "سباق مفتوح جداً (أقل من 4 خيول كوطتها تحت 20)."
 
-    # حساب متوسط السرعة داخل نخبة المفضلين للمقارنة العادلة
     valid_chronos = [c['chrono'] for c in top_pool if c['chrono'] > 0]
     avg_chrono = (sum(valid_chronos) / len(valid_chronos)) if valid_chronos else 0
 
-    # الخطوة 2: تقييم القوة الشاملة من جميع النواحي لكل حصان داخل النخبة
     for c in top_pool:
-        # 1) نقاط الكوطة (أصغر كوطة تحصل على أعلى نقاط بحد أقصى 30)
-        cote_score = max(5.0, 32.0 - (c['cote'] * 1.3))
+        # 1) نقاط الكوطة (أصغر كوطة تحصل على أعلى نقاط بحد أقصى 28)
+        cote_score = max(4.0, 30.0 - (c['cote'] * 1.25))
 
-        # 2) نقاط الموسيقى والاستقرار (بحد أقصى 30)
-        form_score = min(30.0, c['form'] * 0.75) - (c['disq'] * 4.5)
+        # 2) نقاط الموسيقى والاستقرار (بحد أقصى 26)
+        form_score = min(26.0, c['form'] * 0.65) - (c['disq'] * 4.0)
 
-        # 3) نقاط التناغم البشري من 18K DB (بحد أقصى 25)
-        syn_score = min(25.0, c['syn'] * 0.5)
+        # 3) نقاط التناغم البشري المعززة من 18K DB (بحد أقصى 32)
+        syn_score = min(32.0, c['syn'] * 0.65)
 
-        # 4) نقاط الجاهزية الميدانية (D4 / الوزن) + السرعة (بحد أقصى 15)
+        # 4) نقاط الجاهزية الميدانية (D4 / الوزن) + السرعة (بحد أقصى 16)
         gear_score = 0.0
         if discipline in ["ATTELE", "MONTE"]:
             if c['deferre'] == "DEFERRE_QUATRE":
@@ -169,7 +165,7 @@ def rank_elite_favorites(active_parts, discipline, jt_synergy, j_rate, t_rate):
                 gear_score += 9.0
 
         if avg_chrono > 0 and 0 < c['chrono'] < avg_chrono:
-            gear_score += 5.0  # أسرع من متوسط النخبة
+            gear_score += 6.0
 
         total_power = round(max(0.0, min(99.0, cote_score + form_score + syn_score + gear_score)), 1)
         c['total_power'] = total_power
@@ -217,11 +213,9 @@ if st.button("🎯 فحص المفضلين واستخراج الأقوى", use_c
         st.stop()
 
     h1, h2 = ranked_pool[0], ranked_pool[1]
-    h3 = ranked_pool[2] if len(ranked_pool) > 2 else None
-    gap = round(h2['total_power'] - (h3['total_power'] if h3 else 0), 1)
 
-    # شرط الأمان: يجب أن تكون القوة الإجمالية عالية وواضحة لتجنب السباقات المعقدة
-    if h1['total_power'] < 55.0 or h2['total_power'] < 48.0:
+    # عتبة الأمان المعايرة (48.0% / 45.0%) لالتقاط سباقات المفضلين المتكافئة مثل C2
+    if h1['total_power'] < 48.0 or h2['total_power'] < 45.0:
         st.warning(f"⚠️ القرار النهائي: لا تراهن (NE PAS PARIER) — المفضلون ضعفاء أو متذبذبون (أقرب ثنائي: {h1['num']} - {h2['num']}).")
     else:
         bet_type = "Couplé Placé / 2sur4" if len(active_parts) >= 14 else "Couplé Placé / Gagnant"
