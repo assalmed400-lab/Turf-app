@@ -12,7 +12,6 @@ HEADERS = {
 }
 BASE_API = "https://" + "online.turfinfo.api" + ".pmu.fr/rest/client"
 
-# --- 1. تحميل واستخراج بصمة السرعة والتناغم من 18K DB ---
 @st.cache_data
 def load_smart_db(discipline_group):
     filename = "trot_history.csv" if discipline_group == "TROT" else "galop_history.csv"
@@ -25,7 +24,6 @@ def load_smart_db(discipline_group):
     except Exception:
         return pd.DataFrame()
 
-# --- 2. جلب بيانات PMU الحية والمرجعية ---
 def get_pmu_programme(date_str):
     for cid in ["61", "1", "7"]:
         try:
@@ -47,7 +45,6 @@ def get_pmu_participants(date_str, r_num, c_num):
     return []
 
 def extract_odds_movement(p):
-    # استخراج كوطة الصباح (المرجعية) والكوطة الحية الآن لكشف الأموال الذكية
     direct_obj = p.get("dernierRapportDirect", {}) or {}
     ref_obj = p.get("dernierRapportReference", {}) or {}
     live_c = direct_obj.get("rapport")
@@ -62,11 +59,9 @@ def extract_odds_movement(p):
         ref_val = live_val
     if live_val == 99.0 and ref_val != 99.0:
         live_val = ref_val
-    # نسبة التغير: قيمة موجبة تعني انهيار الكوطة (تدفق أموال ذكية!)
     drop_pct = round(((ref_val - live_val) / ref_val) * 100, 1) if ref_val > 1.0 else 0.0
     return live_val, ref_val, drop_pct
 
-# --- 3. تحليل انضباط الحصان ومخاطر السقوط ---
 def analyze_stability(musique_str):
     if not musique_str or not isinstance(musique_str, str):
         return 0.0, 0
@@ -79,8 +74,6 @@ def analyze_stability(musique_str):
     weights = [1.5, 1.25, 1.0, 0.8]
     pts_sum = sum((10.0 if p == 1 else (7.5 if p == 2 else (5.5 if p == 3 else (3.0 if p <= 5 else 0.0)))) * weights[i] for i, p in enumerate(recent))
     return round(pts_sum, 1), disq
-
-# --- 4. استخراج التناغم البشري ومعيار السرعة القياسية للمضمار ---
 def get_track_and_human_dna(df, track_name, discipline):
     jt_synergy = {}
     j_rate = {}
@@ -105,14 +98,12 @@ def get_track_and_human_dna(df, track_name, discipline):
             if r['count'] >= 4:
                 target_dict[str(k).upper().strip()] = round(r['mean'] * 100, 1)
 
-    # استخراج متوسط السرعة الفائزة في هذا المضمار من قاعدة البيانات
     t_placed = disc_df[(disc_df['hippo'].astype(str).str.upper().str.contains(track_name.upper()[:6], na=False)) & (disc_df['is_placed'] == 1) & (disc_df['chrono'] > 60000)]
     if not t_placed.empty:
         track_target_chrono = float(t_placed['chrono'].median())
 
     return jt_synergy, j_rate, t_rate, track_target_chrono
 
-# --- 5. خوارزمية القناص: كشف فخ المفضل + تتبع الأموال الذكية ---
 def run_smart_money_radar(active_parts, discipline, jt_synergy, j_rate, t_rate, track_chrono):
     pool = []
     for p in active_parts:
@@ -149,33 +140,36 @@ def run_smart_money_radar(active_parts, discipline, jt_synergy, j_rate, t_rate, 
     if len(top7) < 4:
         return [], "LOCKDOWN", "سباق عشوائي (أقل من 4 خيول كوطتها تحت 20)."
 
-    # فحص المفضل الأول: هل هو "مفضل فخ"؟ (كثرة الأخطاء + ارتفاع كوطته)
     fav1 = top7[0]
-    fav1_is_trap = (fav1['disq'] >= 2 and fav1['drop_pct'] < -5.0) or (fav1['disq'] >= 3)
+    fav1_is_trap = (fav1['disq'] >= 2 and fav1['drop_pct'] < -15.0) or (fav1['disq'] >= 3) or (fav1['drop_pct'] <= -40.0)
 
     for c in top7:
-        # 1) نقاط الكوطة الأساسية (بحد أقصى 24)
-        base_cote = max(4.0, 26.0 - (c['cote'] * 1.1))
+        if c['cote'] <= 2.5:
+            base_cote = 32.0
+        elif c['cote'] <= 4.5:
+            base_cote = 26.0
+        else:
+            base_cote = max(4.0, 25.0 - (c['cote'] * 1.05))
 
-        # 2) مكافأة الأموال الذكية (انهيار الكوطة = ضخ أموال من المقربين!)
         smart_money_bonus = 0.0
         if c['drop_pct'] >= 15.0:
-            smart_money_bonus = 16.0
+            smart_money_bonus = 15.0
             c['signal'] = f"🔥 أموال ذكية (-{c['drop_pct']}%)"
         elif c['drop_pct'] >= 7.0:
-            smart_money_bonus = 9.0
+            smart_money_bonus = 8.0
             c['signal'] = f"📈 دعم قوي (-{c['drop_pct']}%)"
-        elif c['drop_pct'] <= -12.0:
+        elif c['cote'] > 3.5 and c['drop_pct'] <= -15.0:
             smart_money_bonus = -10.0
             c['signal'] = f"⚠️ تراجع ({abs(c['drop_pct'])}%)"
+        elif c['cote'] <= 3.5 and c['drop_pct'] <= -35.0:
+            smart_money_bonus = -15.0
+            c['signal'] = f"🚨 هروب أموال ({abs(c['drop_pct'])}%)"
         else:
             c['signal'] = "مستقر"
 
-        # 3) نقاط التناغم البشري (18K DB) والموسيقى
-        human_pts = min(28.0, c['syn'] * 0.58)
+        human_pts = min(26.0, c['syn'] * 0.55)
         form_pts = min(24.0, c['form'] * 0.6) - (c['disq'] * 4.5)
 
-        # 4) الجاهزية الميدانية + كسر السرعة القياسية للمضمار
         tech_pts = 0.0
         if discipline in ["ATTELE", "MONTE"]:
             if c['deferre'] == "DEFERRE_QUATRE":
@@ -192,9 +186,8 @@ def run_smart_money_radar(active_parts, discipline, jt_synergy, j_rate, t_rate, 
                 tech_pts += 8.0
 
         if track_chrono > 0 and 0 < c['chrono'] < track_chrono:
-            tech_pts += 6.0  # أسرع من معيار المضمار التاريخي
+            tech_pts += 6.0
 
-        # عقوبة الفخ للمفضل الأول غير المنضبط
         trap_penalty = -22.0 if (c['num'] == fav1['num'] and fav1_is_trap) else 0.0
 
         score = base_cote + smart_money_bonus + human_pts + form_pts + tech_pts + trap_penalty
@@ -202,23 +195,20 @@ def run_smart_money_radar(active_parts, discipline, jt_synergy, j_rate, t_rate, 
 
     top7.sort(key=lambda x: x['radar_score'], reverse=True)
 
-    # تحديد وضع التشغيل
     has_smart_money = any(c['drop_pct'] >= 10.0 for c in top7[:3])
     if fav1_is_trap:
         mode = "FAVORITE_TRAP"
-        msg = f"🚨 تم رصد فخ في المفضل الأول رقم {fav1['num']} (أخطاء متكررة/تراجع كوطة) -> تحويل الرهان إلى الورثة الأقوى!"
+        msg = f"🚨 تم رصد فخ في المفضل الأول رقم {fav1['num']} -> تحويل الرهان إلى الورثة الأقوى!"
     elif has_smart_money:
         mode = "SNIPER_MODE"
-        msg = "🎯 وضع القناص: رصد تدفق أموال ذكية (انهيار مفاجئ في الكوطة) متطابق مع تناغم 18K DB!"
+        msg = "🎯 وضع القناص: دمج قاعدة المفضلين مع تدفق الأموال الذكية!"
     else:
         mode = "STANDARD"
         msg = "⚖️ وضع التوازن المنطقي: اختيار أقوى حصانين فنياً وبشرياً داخل النخبة (Cote ≤ 20)."
 
     return top7, mode, msg
-
-# --- 6. واجهة التطبيق وعرض الإشارات الحية ---
 st.title("📡 رادار الأموال الذكية وكاشف الفخاخ")
-st.caption("مقارنة كوطة الصباح vs الحية + بصمة 18K DB + اغتيال المفضلين المزيفين")
+st.caption("مقارنة كوطة الصباح vs الحية + بصمة 18K DB + حماية المفضل الساحق")
 
 date_input = st.text_input("تاريخ السباقات (DDMMYYYY):", value="29122026")
 prog = get_pmu_programme(date_input)
@@ -283,4 +273,3 @@ if st.button("🛰️ مسح السوق واستخراج الثنائي الذه
             for c in ranked
         ]
         st.dataframe(table_data, use_container_width=True, hide_index=True)
-
