@@ -133,6 +133,7 @@ def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_sy
         form_pts, disq, has_class = analyze_stability(p.get("musique", ""))
         deferre = p.get("deferre", "FERRE")
         poids = p.get("handicapPoids", 600) / 10.0
+        corde = p.get("placeCorde", 99) or 99
         j_clean = clean_person_name(str(p.get("driver", p.get("jockey", ""))))
         t_clean = clean_person_name(str(p.get("entraineur", "")))
 
@@ -160,13 +161,15 @@ def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_sy
             "num": num, "nom": nom, "cote": live_c, "ref_cote": ref_c,
             "signal": sig, "form": form_pts, "disq": disq,
             "has_class": has_class, "deferre": deferre, "poids": poids,
-            "syn": syn, "chrono": chrono, "j_clean": j_clean
+            "corde": corde, "syn": syn, "chrono": chrono, "j_clean": j_clean
         })
 
     valid_chronos = sorted([h['chrono'] for h in all_horses if h['chrono'] > 60000])
     top3_chrono_limit = valid_chronos[min(2, len(valid_chronos) - 1)] if valid_chronos else 0
+    valid_weights = [h['poids'] for h in all_horses if h['poids'] > 40]
+    avg_weight = (sum(valid_weights) / len(valid_weights)) if valid_weights else 58.0
 
-    # --- المرحلة 1: نخبة المفضلين (Cote <= 20) بتقييم ميداني نقي (0 نقاط لحركة الكوطة) ---
+    # --- المرحلة 1: نخبة المفضلين (Cote <= 20) ---
     elite_pool = [h for h in all_horses if h['cote'] <= 20.0]
     elite_pool.sort(key=lambda x: x['cote'])
     top7 = elite_pool[:7]
@@ -178,7 +181,6 @@ def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_sy
     fav1_is_trap = (fav1['disq'] >= 3) or (fav1['disq'] >= 2 and fav1['form'] < 12.0)
 
     for c in top7:
-        # 1) نقاط الكوطة الثابتة داخل النخبة (بحد أقصى 32)
         if c['cote'] <= 2.5:
             base_cote = 32.0
         elif c['cote'] <= 5.0:
@@ -186,13 +188,9 @@ def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_sy
         else:
             base_cote = max(5.0, 26.0 - (c['cote'] * 1.05))
 
-        # 2) نقاط التناغم البشري (18K DB + حماية النخبة) بحد أقصى 30
         human_pts = min(30.0, c['syn'] * 0.62)
-
-        # 3) نقاط الموسيقى والاستقرار الميداني بحد أقصى 26
         form_pts = min(26.0, c['form'] * 0.68) - (c['disq'] * 4.5)
 
-        # 4) الجاهزية الميدانية (D4 / الوزن) + السرعة القياسية بحد أقصى 16
         tech_pts = 0.0
         if discipline in ["ATTELE", "MONTE"]:
             if c['deferre'] == "DEFERRE_QUATRE":
@@ -205,13 +203,14 @@ def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_sy
                 c['tag'] = "Ferré"
         else:
             c['tag'] = f"{c['poids']}kg"
-            if c['poids'] <= 56.0:
+            if c['poids'] <= avg_weight - 1.5:
                 tech_pts += 9.0
+            if 1 <= c['corde'] <= 5:
+                tech_pts += 4.0
 
         if (top3_chrono_limit > 0 and 0 < c['chrono'] <= top3_chrono_limit) or (track_chrono > 0 and 0 < c['chrono'] < track_chrono):
             tech_pts += 6.0
 
-        # تعزيز الصف الأول في سباقات Autostart
         if is_autostart and 1 <= c['num'] <= 6:
             tech_pts += 4.0
 
@@ -221,26 +220,45 @@ def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_sy
 
     top7.sort(key=lambda x: x['radar_score'], reverse=True)
 
-    # --- المرحلة 2: صائد القنابل التكتيكي (خارج الكوطة 20 بشروط ميدانية حديدية) ---
+    # --- المرحلة 2: صائد القنابل الشامل (يدعم TROT و GALOP) ---
     bomb_candidate = None
     outsiders = [h for h in all_horses if 20.0 < h['cote'] <= 75.0]
     best_bomb_score = 0
 
     for o in outsiders:
-        is_fast = (top3_chrono_limit > 0 and 0 < o['chrono'] <= top3_chrono_limit)
-        is_elite_driver = (o['j_clean'] in ELITE_DRIVERS) or (o['syn'] >= 30.0)
-        is_good_draw = is_autostart and (1 <= o['num'] <= 6 or o['num'] in (9, 10))
-        is_unshod = (o['deferre'] in ("DEFERRE_QUATRE", "DEFERRE_POSTERIEURS", "DEFERRE_ANTERIEURS"))
+        is_elite_driver = (o['j_clean'] in ELITE_DRIVERS) or (o['syn'] >= 26.0)
+        reasons = []
+        b_score = 0.0
 
-        if o['has_class'] and ((is_fast and (is_elite_driver or is_good_draw)) or (is_elite_driver and is_good_draw and is_unshod)):
-            b_score = (20 if is_fast else 0) + (16 if is_elite_driver else 0) + (12 if is_good_draw else 0) + (10 if is_unshod else 0) + (o['syn'] * 0.4)
-            if b_score > best_bomb_score:
-                best_bomb_score = b_score
+        if discipline in ["ATTELE", "MONTE"]:
+            is_fast = (top3_chrono_limit > 0 and 0 < o['chrono'] <= top3_chrono_limit)
+            is_good_draw = is_autostart and (1 <= o['num'] <= 6 or o['num'] in (9, 10))
+            is_unshod = (o['deferre'] in ("DEFERRE_QUATRE", "DEFERRE_POSTERIEURS", "DEFERRE_ANTERIEURS"))
+
+            if o['has_class'] and ((is_fast and (is_elite_driver or is_good_draw)) or (is_elite_driver and is_good_draw and is_unshod)):
+                b_score = (20 if is_fast else 0) + (16 if is_elite_driver else 0) + (12 if is_good_draw else 0) + (10 if is_unshod else 0) + (o['syn'] * 0.4)
                 o['tag'] = "D4/D" if is_unshod else "Ferré"
-                o['bomb_reason'] = ("توقيت قياسي خارق + " if is_fast else "") + ("سائق نخبة + " if is_elite_driver else "") + ("موقع انطلاق ذهبي" if is_good_draw else "ذاكرة فوز")
-                bomb_candidate = o
+                if is_fast: reasons.append("توقيت قياسي خارق")
+                if is_elite_driver: reasons.append("سائق نخبة")
+                if is_good_draw: reasons.append("انطلاق ذهبي")
+        else:
+            # منطق صائد القنابل في سباقات الـ GALOP (الوزن الخفيف + الحبل الداخلي + ذاكرة الفوز + تناغم DB)
+            light_weight = (o['poids'] <= avg_weight - 1.5)
+            good_corde = (1 <= o['corde'] <= 5)
+            o['tag'] = f"{o['poids']}kg"
 
-    if bomb_candidate and best_bomb_score >= 42.0:
+            if o['has_class'] and ((light_weight and (good_corde or is_elite_driver)) or (good_corde and is_elite_driver)):
+                b_score = (18 if light_weight else 0) + (15 if good_corde else 0) + (15 if is_elite_driver else 0) + (o['syn'] * 0.45)
+                if light_weight: reasons.append(f"وزن خفيف ({o['poids']}kg)")
+                if good_corde: reasons.append(f"حبل داخلي ({o['corde']})")
+                if is_elite_driver: reasons.append("فارس/تناغم قوي")
+
+        if b_score > best_bomb_score:
+            best_bomb_score = b_score
+            o['bomb_reason'] = " + ".join(reasons) if reasons else "ذاكرة فوز مخفية"
+            bomb_candidate = o
+
+    if bomb_candidate and best_bomb_score >= 40.0:
         mode = "BOMB_HUNTER"
         msg = f"💣 تم التقاط قنبلة تكتيكية رقم {bomb_candidate['num']} (كوطة {bomb_candidate['cote']}) — {bomb_candidate['bomb_reason']}!"
     elif fav1_is_trap:
@@ -248,7 +266,7 @@ def run_pure_field_and_bomb_hunter(active_parts, discipline, is_autostart, jt_sy
         msg = f"🚨 تم رصد فخ ميداني في المفضل الأول رقم {fav1['num']} (أخطاء متكررة) -> تحويل الرهان إلى الورثة الأقوى!"
     else:
         mode = "STANDARD"
-        msg = "⚖️ التقييم الميداني النقي (بدون تضليل حركة الكوطة): أقوى حصانين فنياً وبشرياً داخل النخبة (Cote ≤ 20)."
+        msg = "⚖️ التقييم الميداني النقي: أقوى حصانين فنياً وبشرياً داخل النخبة (Cote ≤ 20)."
 
     return top7, bomb_candidate if mode == "BOMB_HUNTER" else None, mode, msg
 st.title("🏇 مصفاة النخبة + صائد القنابل")
