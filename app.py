@@ -152,11 +152,9 @@ def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy
             "syn": syn, "chrono": chrono, "j_clean": j_clean
         })
 
-    # تحديد أسرع 3 توقيتات قياسية في السباق لاكتشاف القنابل السرعتية
     valid_chronos = sorted([h['chrono'] for h in all_horses if h['chrono'] > 60000])
     top3_chrono_limit = valid_chronos[min(2, len(valid_chronos) - 1)] if valid_chronos else 0
 
-    # --- المرحلة 1: تقييم نخبة المفضلين (Cote <= 20) ---
     elite_pool = [h for h in all_horses if h['cote'] <= 20.0]
     elite_pool.sort(key=lambda x: x['cote'])
     top7 = elite_pool[:7]
@@ -218,7 +216,6 @@ def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy
 
     top7.sort(key=lambda x: x['radar_score'], reverse=True)
 
-    # --- المرحلة 2: صائد القنابل التكتيكي (خارج الكوطة 20 بشروط صارمة) ---
     bomb_candidate = None
     outsiders = [h for h in all_horses if 20.0 < h['cote'] <= 75.0]
     best_bomb_score = 0
@@ -226,10 +223,9 @@ def run_radar_and_bomb_hunter(active_parts, discipline, is_autostart, jt_synergy
     for o in outsiders:
         is_fast = (top3_chrono_limit > 0 and 0 < o['chrono'] <= top3_chrono_limit)
         is_elite_driver = (o['j_clean'] in ELITE_DRIVERS) or (o['syn'] >= 28.0)
-        is_good_draw = (is_autostart and o['num'] in)
-        is_unshod = (o['deferre'] in ["DEFERRE_QUATRE", "DEFERRE_POSTERIEURS", "DEFERRE_ANTERIEURS"])
+        is_good_draw = is_autostart and (1 <= o['num'] <= 6 or o['num'] in (9, 10))
+        is_unshod = (o['deferre'] in ("DEFERRE_QUATRE", "DEFERRE_POSTERIEURS", "DEFERRE_ANTERIEURS"))
 
-        # الشرط الصارم: ذاكرة انتصارات (1 أو 2) + (سرعة قياسية ضمن أسرع 3 أو سائق نخبة + مركز انطلاق ذهبي)
         if o['has_class'] and ((is_fast and (is_elite_driver or is_good_draw)) or (is_elite_driver and is_good_draw and is_unshod)):
             b_score = (20 if is_fast else 0) + (15 if is_elite_driver else 0) + (12 if is_good_draw else 0) + (10 if is_unshod else 0) + (o['syn'] * 0.4)
             if b_score > best_bomb_score:
