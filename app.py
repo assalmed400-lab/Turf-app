@@ -69,7 +69,6 @@ def analyze_horse(p, discipline):
     cote_ref = (p.get("dernierRapportDirect", {}) or {}).get("rapport") or \
                (p.get("dernierRapportReference", {}) or {}).get("rapport") or 25.0
 
-    # الجاهزية الفنية حسب التخصص
     tech_bonus = 0.0
     ferrure = p.get("deferre", "")
     if "ATTELE" in discipline or "MONTE" in discipline:
@@ -82,14 +81,13 @@ def analyze_horse(p, discipline):
         if 0 < poids <= 57.5:
             tech_bonus += 5.0
 
-    # حساب مؤشر القوة المتكامل (Career DNA + Form + Market)
     market_score = max(0.0, 30.0 - float(cote_ref))
     score = (
         (podium_rate * 0.45) +
         (win_rate * 0.25) +
         (min(avg_gain / 150.0, 15.0)) +
         (top3_rec * 3.5) -
-        (disq_rec * 6.0) +
+        (disq_rec * 5.0) +
         tech_bonus +
         (market_score * 0.65)
     )
@@ -106,7 +104,6 @@ def analyze_horse(p, discipline):
     }
 
 def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_partants):
-    # حصر التحليل في الاجتماعات الفرنسية المعتمدة في Sorec (R1 إلى R4)
     if reunion_num > 4:
         return None
 
@@ -121,23 +118,29 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
         if res:
             analyzed.append(res)
 
-    if len(analyzed) < 6 or nb_partants < 7 or nb_partants > 15:
+    if len(analyzed) < 6 or nb_partants < 7 or nb_partants > 16:
         return None
 
     analyzed.sort(key=lambda x: x["score"], reverse=True)
     top3 = analyzed[:3]
     fourth = analyzed[3]
 
-    # تشديد الفلتر لاستخراج نخبة السباقات الذهبية فقط (4-7 سباقات يومياً)
-    is_obstacle = any(k in discipline.upper() for k in ["HAIE", "STEEPLE", "CROSS"])
-    min_podium = 70.0 if is_obstacle else 60.0
-    min_gap = 5.5 if is_obstacle else 3.2
+    disc_up = discipline.upper()
+    is_obstacle = any(k in disc_up for k in ["HAIE", "STEEPLE", "CROSS"])
+    is_plat = "PLAT" in disc_up
 
-    all_solid = all(h["podium"] >= min_podium and h["disq"] == 0 for h in top3)
+    if is_obstacle:
+        min_podium, min_gap, max_disq = 65.0, 4.0, 0
+    elif is_plat:
+        min_podium, min_gap, max_disq = 48.0, 2.3, 0
+    else:
+        min_podium, min_gap, max_disq = 56.0, 2.5, 1
+
+    all_solid = all(h["podium"] >= min_podium and h["disq"] <= max_disq for h in top3)
     clear_gap = (top3[2]["score"] - fourth["score"]) >= min_gap
 
     avg_podium = sum(h["podium"] for h in top3) / 3.0
-    if avg_podium >= 72.0 and not is_obstacle:
+    if avg_podium >= 68.0 and not is_obstacle:
         strategy = "Couplé Placé Combiné + Couplé Gagnant / Trio (3 أرقام)"
     else:
         strategy = "Couplé Placé Combiné (3 أرقام = 3 تذاكر)"
@@ -152,6 +155,7 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
         "is_gold": (all_solid and clear_gap),
         "strategy": strategy
     }
+
 st.title("🏇 Turf AI — محرك السباقات الذهبية (Sorec)")
 
 selected_date = st.date_input("تاريخ السباق:", datetime.date.today())
