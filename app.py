@@ -2,12 +2,14 @@ import streamlit as st
 import requests
 import datetime
 import re
+import pandas as pd
+import os
 
 st.set_page_config(page_title="Turf AI - Sorec Pro", page_icon="🏇", layout="centered")
 
 st.markdown("""
 <style>
-    .block-container { padding-top: 1.5rem; padding-bottom: 2rem; }
+    .block-container { padding-top: 1.2rem; padding-bottom: 2rem; }
     .gold-card {
         background-color: #1e2129;
         border-right: 5px solid #ffd700;
@@ -16,10 +18,22 @@ st.markdown("""
         margin-bottom: 12px;
         color: #ffffff;
     }
-    .gold-title { font-size: 1.15rem; font-weight: bold; color: #ffd700; }
-    .gold-sub { font-size: 0.9rem; color: #d1d5db; margin-top: 4px; }
+    .gold-title { font-size: 1.1rem; font-weight: bold; color: #ffd700; }
+    .gold-sub { font-size: 0.88rem; color: #d1d5db; margin-top: 4px; }
 </style>
 """, unsafe_allow_html=True)
+
+LOG_FILE = "sorec_30days_log.csv"
+
+def load_logs():
+    if os.path.exists(LOG_FILE):
+        return pd.read_csv(LOG_FILE)
+    return pd.DataFrame(columns=["التاريخ", "السباق", "المضمار", "التخصص", "الثلاثي", "النتيجة", "الرهان_درهم", "العائد_درهم", "الصافي_درهم"])
+
+def save_log(entry):
+    df = load_logs()
+    df = pd.concat([df, pd.DataFrame([entry])], ignore_index=True)
+    df.to_csv(LOG_FILE, index=False)
 
 def build_pmu_url(path):
     base = "https://" + "online.turfinfo.api" + ".pmu.fr/rest/client/61/programme/"
@@ -123,7 +137,7 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
     top3 = analyzed[:3]
     fourth = analyzed[3] if len(analyzed) > 3 else {"score": 0}
 
-    excluded_hippos = ["MONS", "GHLIN", "SANTIAGO", "PALERMO", "SON PARDO", "AVENCHES", "WOLVEGA", "HAPPY VALLEY", "SHA TIN"]
+    excluded_hippos = ["MONS", "GHLIN", "SANTIAGO", "PALERMO", "SON PARDO", "AVENCHES", "WOLVEGA", "HAPPY VALLEY", "SHA TIN", "BJERKE"]
     is_foreign = reunion_num > 4 or any(ex in hippo.upper() for ex in excluded_hippos)
 
     disc_up = discipline.upper()
@@ -141,9 +155,19 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
     all_solid = all(h["courses"] >= 4 and h["podium"] >= min_podium and h["disq"] <= max_disq for h in top3)
     clear_gap = (top3[2]["score"] - fourth["score"]) >= min_gap
 
+    reasons = []
+    if is_foreign:
+        reasons.append("اجتماع غير فرنسي")
+    if not valid_count:
+        reasons.append(f"عدد المشاركين ({nb_partants})")
+    if not all_solid:
+        reasons.append("نسبة بوديوم أو إقصاءات غير مطابقة")
+    if not clear_gap:
+        reasons.append("تقارب كبير مع المركز الرابع")
+
     avg_podium = sum(h["podium"] for h in top3) / 3.0
     if avg_podium >= 68.0 and not is_obstacle:
-        strategy = "Couplé Placé Combiné + Couplé Gagnant / Trio (3 أرقام)"
+        strategy = "Couplé Placé Combiné + Couplé Gagnant Combiné (3 أرقام)"
     else:
         strategy = "Couplé Placé Combiné (3 أرقام = 3 تذاكر)"
 
@@ -154,79 +178,101 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
         "discipline": discipline,
         "nb": nb_partants,
         "top3": top3,
-        "is_gold": (not is_foreign and valid_count and all_solid and clear_gap),
+        "is_gold": (len(reasons) == 0),
+        "reject_reason": " + ".join(reasons),
         "strategy": strategy
     }
-st.title("🏇 Turf AI — محرك السباقات الذهبية (Sorec)")
+st.title("🏇 Turf AI — Sorec Pro")
 
-selected_date = st.date_input("تاريخ السباق:", datetime.date.today())
-date_pmu = selected_date.strftime("%d%m%Y")
+tab1, tab2 = st.tabs(["🏆 السباقات الذهبية", "📊 سجل الاختبار (30 يوماً)"])
 
-prog_data = fetch_json(build_pmu_url(date_pmu))
+with tab1:
+    selected_date = st.date_input("تاريخ السباق:", datetime.date.today())
+    date_pmu = selected_date.strftime("%d%m%Y")
+    prog_data = fetch_json(build_pmu_url(date_pmu))
 
-if not prog_data or "programme" not in prog_data:
-    st.error("تعذر جلب برنامج هذا اليوم من PMU. تأكد من التاريخ أو حاول بعد قليل.")
-    st.stop()
+    if not prog_data or "programme" not in prog_data:
+        st.error("تعذر جلب برنامج هذا اليوم من PMU.")
+        st.stop()
 
-reunions = prog_data["programme"].get("reunions", [])
+    reunions = [r for r in prog_data["programme"].get("reunions", []) if (r.get("pays", {}) or {}).get("code") == "FRA"]
 
-if st.button("🏆 مسح شامل لبرنامج اليوم (السباقات الذهبية فقط)", use_container_width=True):
-    gold_races = []
-    with st.spinner("جاري فحص جميع السباقات وتطبيق فلتر Sorec الصارم..."):
-        for r in reunions:
-            r_num = r.get("numOfficiel")
-            hippo = (r.get("hippodrome", {}) or {}).get("libelleCourt", "")
-            for c in r.get("courses", []):
-                c_num = c.get("numOrdre")
-                disc = c.get("discipline", "")
-                nb = c.get("nombreDeclaresPartants", 0) or 0
-                res = evaluate_race(r_num, c_num, date_pmu, hippo, disc, nb)
-                if res and res["is_gold"]:
-                    gold_races.append(res)
+    if st.button("🏆 مسح شامل لبرنامج اليوم (السباقات الذهبية فقط)", use_container_width=True):
+        gold_races = []
+        with st.spinner("جاري فحص السباقات الفرنسية وتطبيق فلتر Sorec..."):
+            for r in reunions:
+                r_num = r.get("numOfficiel")
+                hippo = (r.get("hippodrome", {}) or {}).get("libelleCourt", "")
+                for c in r.get("courses", []):
+                    res = evaluate_race(r_num, c.get("numOrdre"), date_pmu, hippo, c.get("discipline", ""), c.get("nombreDeclaresPartants", 0) or 0)
+                    if res and res["is_gold"]:
+                        gold_races.append(res)
 
-    if gold_races:
-        st.success(f"🏆 تم استخراج {len(gold_races)} سباق ذهبي مؤهل للرهان اليوم:")
-        for g in gold_races:
-            nums = " - ".join(str(h["num"]) for h in g["top3"])
-            pods = " / ".join(f"{h['podium']}%" for h in g["top3"])
-            st.markdown(f"""
-            <div class="gold-card">
-                <div class="gold-title">🎯 R{g['reunion']} C{g['course']} - {g['hippo']} ({g['discipline']}) ➔ الثلاثي: {nums}</div>
-                <div class="gold-sub">نسب البوديوم في المسيرة: {pods} | المشاركون: {g['nb']}</div>
-                <div class="gold-sub">💡 <b>استراتيجية Sorec:</b> {g['strategy']}</div>
-            </div>
-            """, unsafe_allow_html=True)
-    else:
-        st.warning("لا توجد سباقات ذهبية مطابقة للشروط الصارمة في هذا اليوم. يفضل عدم الرهان.")
-
-st.divider()
-st.subheader("🔍 فحص سباق محدد (للمتابعة والمراقبة)")
-
-reunion_map = {f"R{r['numOfficiel']} - {(r.get('hippodrome', {}) or {}).get('libelleCourt', '')}": r for r in reunions}
-sel_r_label = st.selectbox("اختر الاجتماع (Réunion):", list(reunion_map.keys()))
-sel_r = reunion_map[sel_r_label]
-
-courses_list = sel_r.get("courses", [])
-course_map = {f"C{c['numOrdre']} - {c.get('libelle', '')} ({c.get('discipline', '')})": c for c in courses_list}
-sel_c_label = st.selectbox("اختر السباق (Course):", list(course_map.keys()))
-sel_c = course_map[sel_c_label]
-
-if st.button("تحليل السباق المختار", use_container_width=True):
-    res = evaluate_race(
-        sel_r["numOfficiel"],
-        sel_c["numOrdre"],
-        date_pmu,
-        (sel_r.get("hippodrome", {}) or {}).get("libelleCourt", ""),
-        sel_c.get("discipline", ""),
-        sel_c.get("nombreDeclaresPartants", 0) or 0
-    )
-    if res:
-        nums = " - ".join(str(h["num"]) for h in res["top3"])
-        if res["is_gold"]:
-            st.success(f"✅ سباق ذهبي معتمد! الثلاثي: {nums} | {res['strategy']}")
+        if gold_races:
+            st.success(f"🏆 تم استخراج {len(gold_races)} سباق ذهبي فرنسي مؤهل للرهان اليوم:")
+            for g in gold_races:
+                nums = " - ".join(str(h["num"]) for h in g["top3"])
+                pods = " / ".join(f"{h['podium']}%" for h in g["top3"])
+                st.markdown(f"""
+                <div class="gold-card">
+                    <div class="gold-title">🎯 R{g['reunion']} C{g['course']} - {g['hippo']} ({g['discipline']}) ➔ الثلاثي: {nums}</div>
+                    <div class="gold-sub">نسب البوديوم: {pods} | المشاركون: {g['nb']}</div>
+                    <div class="gold-sub">💡 <b>استراتيجية Sorec:</b> {g['strategy']}</div>
+                </div>
+                """, unsafe_allow_html=True)
         else:
-            st.error(f"⛔ NE PAS PARIER (سباق فخ للمراقبة فقط) — أقرب ثلاثي: {nums}")
-        for h in res["top3"]:
-            st.write(f"• رقم **{h['num']}** ({h['nom']}) | بوديوم: **{h['podium']}%** | فوز: **{h['win']}%** | كوطة: **{h['cote']}** | موسيقى: `{h['musique']}`")
-    else:
-        st.info("عدد المشاركين أو البيانات غير كافٍ للتحليل.")
+            st.warning("لا توجد سباقات ذهبية مطابقة للشروط الصارمة في هذا اليوم.")
+
+    st.divider()
+    st.subheader("🔍 فحص سباق محدد (للمراقبة)")
+    if reunions:
+        reunion_map = {f"R{r['numOfficiel']} - {(r.get('hippodrome', {}) or {}).get('libelleCourt', '')}": r for r in reunions}
+        sel_r_label = st.selectbox("اختر الاجتماع الفرنسي (Réunion):", list(reunion_map.keys()))
+        sel_r = reunion_map[sel_r_label]
+        course_map = {f"C{c['numOrdre']} - {c.get('libelle', '')} ({c.get('discipline', '')})": c for c in sel_r.get("courses", [])}
+        sel_c_label = st.selectbox("اختر السباق (Course):", list(course_map.keys()))
+        sel_c = course_map[sel_c_label]
+
+        if st.button("تحليل السباق المختار", use_container_width=True):
+            res = evaluate_race(sel_r["numOfficiel"], sel_c["numOrdre"], date_pmu, (sel_r.get("hippodrome", {}) or {}).get("libelleCourt", ""), sel_c.get("discipline", ""), sel_c.get("nombreDeclaresPartants", 0) or 0)
+            if res:
+                nums = " - ".join(str(h["num"]) for h in res["top3"])
+                if res["is_gold"]:
+                    st.success(f"✅ سباق ذهبي معتمد! الثلاثي: {nums} | {res['strategy']}")
+                else:
+                    st.error(f"⛔ NE PAS PARIER ({res['reject_reason']}) — أقرب ثلاثي: {nums}")
+                for h in res["top3"]:
+                    st.write(f"• رقم **{h['num']}** ({h['nom']}) | بوديوم: **{h['podium']}%** | كوطة: **{h['cote']}** | موسيقى: `{h['musique']}`")
+
+with tab2:
+    st.subheader("📝 تسجيل نتيجة سباق ذهبي (الرهان الثابت)")
+    with st.form("log_form"):
+        c1, c2 = st.columns(2)
+        f_date = c1.text_input("التاريخ", value=str(datetime.date.today()))
+        f_race = c2.text_input("السباق (مثال: R4 C8)")
+        f_hippo = c1.text_input("المضمار (مثال: Vincennes)")
+        f_disc = c2.selectbox("التخصص", ["ATTELE", "MONTE", "PLAT", "OBSTACLES"])
+        f_tri = c1.text_input("الثلاثي (مثال: 6-11-9)")
+        f_res = c2.selectbox("النتيجة", ["فوز Couplé Gagnant + Placé", "فوز Couplé Placé", "خسارة"])
+        f_bet = c1.number_input("مجموع الرهان الثابت (درهم)", value=150, step=10)
+        f_ret = c2.number_input("إجمالي العائد المحصل (درهم)", value=0, step=10)
+        if st.form_submit_button("💾 حفظ في سجل الـ 30 يوماً", use_container_width=True):
+            save_log({
+                "التاريخ": f_date, "السباق": f_race, "المضمار": f_hippo,
+                "التخصص": f_disc, "الثلاثي": f_tri, "النتيجة": f_res,
+                "الرهان_درهم": f_bet, "العائد_درهم": f_ret, "الصافي_درهم": f_ret - f_bet
+            })
+            st.success("تم الحفظ بنجاح!")
+
+    logs_df = load_logs()
+    if not logs_df.empty:
+        total_races = len(logs_df)
+        wins = len(logs_df[logs_df["النتيجة"] != "خسارة"])
+        win_rate = round((wins / total_races) * 100, 1)
+        net_profit = logs_df["الصافي_درهم"].sum()
+        m1, m2, m3 = st.columns(3)
+        m1.metric("السباقات المسجلة", total_races)
+        m2.metric("نسبة النجاح", f"{win_rate}%")
+        m3.metric("صافي الربح (درهم)", f"{net_profit:+}")
+        st.dataframe(logs_df.iloc[::-1], use_container_width=True)
+        st.download_button("📥 تحميل السجل CSV", logs_df.to_csv(index=False).encode("utf-8"), "sorec_30days_log.csv", "text/csv")
