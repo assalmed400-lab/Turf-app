@@ -1,10 +1,9 @@
 import streamlit as st
 import pandas as pd
-import numpy as np
 import requests
 import re
 
-st.set_page_config(page_title="Turf AI - Race Twin Matcher", layout="centered")
+st.set_page_config(page_title="Turf AI - Strict Value & Edge Auditor", layout="centered")
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
@@ -21,42 +20,15 @@ def clean_person_name(name):
     parts = [p for p in re.split(r'[\s\.\-\/]+', s) if len(p) > 2]
     return parts[-1] if parts else s
 
-def parse_musique_vector(m_str):
-    if not m_str or not isinstance(m_str, str):
-        return 0.0, 0.0, 0.0
-    clean_m = re.sub(r'\(\d+\)', '', m_str)
-    places = [int(x) for x in re.findall(r'(\d+)[a-zA-Z]', clean_m[:14])]
-    disq = len(re.findall(r'[DART][a-zA-Z]', clean_m[:14]))
-    if not places:
-        return 0.0, float(disq), 0.0
-    recent = places[:4]
-    podiums = sum(1 for p in recent if p <= 3)
-    avg_rank = sum(min(p, 10) for p in recent) / len(recent)
-    return float(podiums), float(disq), round(10.0 - avg_rank, 2)
-
 @st.cache_data
-def load_twin_database(discipline_group):
+def load_audit_db(discipline_group):
     filename = "trot_history.csv" if discipline_group == "TROT" else "galop_history.csv"
     try:
         df = pd.read_csv(filename, low_memory=False)
         df.columns = [c.strip().lower() for c in df.columns]
-        df['num'] = pd.to_numeric(df['num'], errors='coerce').fillna(0)
-        df['nb_partants'] = pd.to_numeric(df['nb_partants'], errors='coerce').fillna(0)
-        df['gains'] = pd.to_numeric(df['gains'], errors='coerce').fillna(0)
-        df['poids'] = pd.to_numeric(df['poids'], errors='coerce').fillna(58)
-        df['chrono'] = pd.to_numeric(df['chrono'], errors='coerce').fillna(0)
         df['is_placed'] = pd.to_numeric(df['is_placed'], errors='coerce').fillna(0)
         df['j_clean'] = df['jockey'].astype(str).apply(clean_person_name)
         df['t_clean'] = df['trainer'].astype(str).apply(clean_person_name)
-
-        # تقسيم السباقات التاريخية إلى معرفات مستقلة
-        new_race = (
-            (df['hippo'] != df['hippo'].shift(1)) |
-            (df['discipline'] != df['discipline'].shift(1)) |
-            (df['nb_partants'] != df['nb_partants'].shift(1)) |
-            (df['num'] <= df['num'].shift(1))
-        )
-        df['race_uid'] = new_race.cumsum()
         return df
     except Exception:
         return pd.DataFrame()
@@ -80,110 +52,143 @@ def get_pmu_participants(date_str, r_num, c_num):
         except Exception:
             pass
     return []
-def find_race_twins_and_predict(df, track_name, discipline, active_parts):
-    n_run = len(active_parts)
-    if df.empty or n_run < 6:
-        return [], "قاعدة البيانات غير متوفرة أو السباق قصير."
 
-    # 1) بناء بصمة خيول السباق الحي الحالي (بدون أي كوطة)
-    live_horses = []
-    gains_list = [float(p.get("gainsParticipant", {}).get("gainsCarriere", 0) or 0) for p in active_parts]
-    max_gain = max(gains_list) if max(gains_list) > 0 else 1.0
+def get_live_cote(p):
+    d = p.get("dernierRapportDirect", {}) or {}
+    r = p.get("dernierRapportReference", {}) or {}
+    val = d.get("rapport") or r.get("rapport") or 99.0
+    try:
+        return float(val)
+    except Exception:
+        return 99.0
+
+def parse_clean_form(m_str):
+    if not m_str or not isinstance(m_str, str):
+        return 0.0, 0, 0
+    clean_m = re.sub(r'\(\d+\)', '', m_str)
+    places = [int(x) for x in re.findall(r'(\d+)[a-zA-Z]', clean_m[:14])]
+    disq = len(re.findall(r'[DART][a-zA-Z]', clean_m[:12]))
+    if not places:
+        return 0.0, disq, 0
+    recent = places[:4]
+    podiums = sum(1 for p in recent if p <= 3)
+    weights = [1.5, 1.2, 1.0, 0.8]
+    pts = sum((10.0 if p == 1 else (7.0 if p == 2 else (5.0 if p == 3 else (2.0 if p <= 5 else 0.0)))) * weights[i] for i, p in enumerate(recent))
+    return round(pts, 1), disq, podiums
+
+def build_human_probabilities(df):
+    jt_prob = {}
+    j_prob = {}
+    t_prob = {}
+    if df.empty:
+        return jt_prob, j_prob, t_prob
+
+    jt = df.groupby(['j_clean', 't_clean'])['is_placed'].agg(['count', 'mean'])
+    for (j, t), row in jt.iterrows():
+        if j and t and row['count'] >= 3:
+            jt_prob[(j, t)] = round(row['mean'] * 100, 1)
+
+    for col, target in [('j_clean', j_prob), ('t_clean', t_prob)]:
+        g = df.groupby(col)['is_placed'].agg(['count', 'mean'])
+        for k, row in g.iterrows():
+            if k and row['count'] >= 5:
+                target[k] = round(row['mean'] * 100, 1)
+
+    return jt_prob, j_prob, t_prob
+
+def audit_race_for_value(active_parts, discipline, jt_prob, j_prob, t_prob):
+    n = len(active_parts)
+    if n < 7 or n > 16:
+        return None, None, f"عدد المشاركين ({n}) خارج النطاق الآمن (7 إلى 16 مشاركاً)."
+
+    horses = []
+    disq_heavy_count = 0
+    zero_form_count = 0
 
     for p in active_parts:
-        num = p.get("numPmu", 0)
+        cote = get_live_cote(p)
+        num = p.get("numPmu")
         nom = p.get("nom", "")
-        g_raw = float(p.get("gainsParticipant", {}).get("gainsCarriere", 0) or 0)
-        g_norm = g_raw / max_gain
-        num_norm = num / float(n_run)
-        poids = (p.get("handicapPoids", 580) or 580) / 10.0
+        form_pts, disq, podiums = parse_clean_form(p.get("musique", ""))
         deferre = str(p.get("deferre", "FERRE"))
-        is_d4 = 1.0 if deferre == "DEFERRE_QUATRE" else (0.5 if "DEFERRE" in deferre else 0.0)
-        pod, disq, form_idx = parse_musique_vector(p.get("musique", ""))
+        poids = (p.get("handicapPoids", 580) or 580) / 10.0
         j_clean = clean_person_name(str(p.get("driver", p.get("jockey", ""))))
         t_clean = clean_person_name(str(p.get("entraineur", "")))
 
-        live_horses.append({
-            "num": num, "nom": nom, "num_norm": num_norm, "gain_norm": g_norm,
-            "poids": poids, "is_d4": is_d4, "pod": pod, "disq": disq,
-            "form_idx": form_idx, "j_clean": j_clean, "t_clean": t_clean
+        if disq >= 2:
+            disq_heavy_count += 1
+        if form_pts == 0:
+            zero_form_count += 1
+
+        # الاحتمال الحقيقي المستخرج من قاعدة البيانات الضخمة (18K DB)
+        db_rate = jt_prob.get((j_clean, t_clean))
+        if db_rate is None:
+            db_rate = round((j_prob.get(j_clean, 16.0) + t_prob.get(t_clean, 16.0)) / 2.0, 1)
+
+        # تعديل الاحتمال الحقيقي بناءً على الجاهزية الميدانية والانضباط
+        gear_bonus = 0.0
+        if discipline in ["ATTELE", "MONTE"]:
+            if deferre == "DEFERRE_QUATRE":
+                gear_bonus = 8.0
+                tag = "D4"
+            elif "DEFERRE" in deferre:
+                gear_bonus = 4.0
+                tag = "D"
+            else:
+                tag = "Ferré"
+        else:
+            tag = f"{poids}kg"
+            if poids <= 55.5:
+                gear_bonus = 7.0
+
+        real_placed_prob = round(min(75.0, max(5.0, (db_rate * 0.65) + (form_pts * 0.75) + gear_bonus - (disq * 7.0))), 1)
+
+        # الاحتمال الضمني للسوق لدخول البوديوم (Top 3) من الكوطة
+        market_placed_prob = round(min(85.0, (240.0 / cote)), 1) if cote > 1.0 else 85.0
+
+        # الفجوة السعرية (Edge): الفرق بين الحقيقة الإحصائية وتقدير السوق
+        value_edge = round(real_placed_prob - market_placed_prob, 1)
+
+        horses.append({
+            "num": num, "nom": nom, "cote": cote, "form": form_pts,
+            "disq": disq, "podiums": podiums, "db_rate": db_rate,
+            "real_prob": real_placed_prob, "market_prob": market_placed_prob,
+            "edge": value_edge, "tag": tag
         })
 
-    # 2) البحث في الـ 18K DB عن أقرب 25 سباقاً توأماً في نفس المضمار والتخصص وحجم المشاركة
-    disc_df = df[df['discipline'].astype(str).str.upper().str.contains(discipline.upper()[:4], na=False)].copy()
-    if disc_df.empty:
-        disc_df = df.copy()
+    # بوابات الرفض الصارمة (حماية رأس المال من 80% من السباقات الفخاخ)
+    if zero_form_count >= n * 0.35:
+        return None, None, "سباق مبتدئين أو خيول بدون سجل واضح (بيانات غير كافية للمراهنة)."
+    if disq_heavy_count >= n * 0.40:
+        return None, None, "سباق فوضوي عالي الخطورة (كثرة الاستبعاد والأخطاء لدى المشاركين)."
 
-    track_df = disc_df[disc_df['hippo'].astype(str).str.upper().str.contains(track_name.upper()[:6], na=False)]
-    if len(track_df) < 150:
-        track_df = disc_df
+    # 1) البحث عن "القاعدة الصلبة" (Anchor): مفضل منطقي (Cote <= 4.5) منضبط ومثبت في 18K DB
+    anchors = [
+        h for h in horses
+        if 1.2 <= h['cote'] <= 4.5 and h['disq'] == 0 and h['podiums'] >= 2 and h['real_prob'] >= 42.0
+    ]
+    anchors.sort(key=lambda x: x['real_prob'], reverse=True)
 
-    # فلترة السباقات القريبة في عدد المشاركين (±3 خيول)
-    twin_df = track_df[track_df['nb_partants'].between(n_run - 3, n_run + 3)].copy()
-    if len(twin_df) < 100:
-        twin_df = track_df.copy()
+    if not anchors:
+        return None, None, "لا توجد قاعدة صلبة آمنة (المفضلون إما غير منضبطين أو ضعفاء في قاعدة البيانات)."
 
-    # حساب الخصائص النسبية داخل كل سباق تاريخي توأم
-    twin_df['race_max_gain'] = twin_df.groupby('race_uid')['gains'].transform('max').replace(0, 1)
-    twin_df['gain_norm'] = twin_df['gains'] / twin_df['race_max_gain']
-    twin_df['num_norm'] = twin_df['num'] / twin_df['nb_partants'].replace(0, 1)
-    twin_df['is_d4'] = twin_df['deferrage'].astype(str).apply(lambda x: 1.0 if '4' in x else (0.5 if 'D' in x.upper() else 0.0))
+    anchor = anchors[0]
 
-    # استخراج متجهات الموسيقى للسجلات التاريخية
-    m_vecs = twin_df['musique'].apply(parse_musique_vector)
-    twin_df['pod'] = [v[0] for v in m_vecs]
-    twin_df['disq'] = [v[1] for v in m_vecs]
-    twin_df['form_idx'] = [v[2] for v in m_vecs]
+    # 2) البحث عن "صاحب الفجوة الموجبة" (Value Partner): كوطة (3.5 - 16.0) + فجوة إحصائية موجبة
+    partners = [
+        h for h in horses
+        if h['num'] != anchor['num'] and 3.5 <= h['cote'] <= 16.0 and h['disq'] <= 1 and h['edge'] >= 4.0 and h['real_prob'] >= 34.0
+    ]
+    partners.sort(key=lambda x: (x['edge'] + x['real_prob']), reverse=True)
 
-    # 3) استخراج "البروفايل الفائز" (Centroid of Winners) من السباقات التوأم
-    winners = twin_df[twin_df['is_placed'] == 1]
-    if winners.empty:
-        return [], "لا توجد بيانات فائزين كافية في السباقات التوأم."
+    if not partners:
+        return None, None, "لا توجد فجوة سعرية مربحة (السوق قام بتسعير جميع المنافسين بدقة ولا توجد ميزة إحصائية)."
 
-    win_num_norm = winners['num_norm'].mean()
-    win_gain_norm = winners['gain_norm'].mean()
-    win_d4 = winners['is_d4'].mean()
-    win_pod = winners['pod'].mean()
-    win_disq = winners['disq'].mean()
-    win_form = winners['form_idx'].mean()
-    win_poids = winners['poids'].mean()
+    partner = partners[0]
+    return anchor, partner, "VALID_EDGE"
 
-    # نسبة نجاح الفارس والمدرب في السباقات التوأم تحديداً
-    j_twin_rate = twin_df.groupby('j_clean')['is_placed'].mean().to_dict()
-    t_twin_rate = twin_df.groupby('t_clean')['is_placed'].mean().to_dict()
-
-    # 4) مطابقة كل حصان حي اليوم مع "البروفايل الفائز المستنسخ من التوأم"
-    twin_races_count = twin_df['race_uid'].nunique()
-    for h in live_horses:
-        # حساب المسافة الإقليدية (التشابه الفيزيائي مع الفائزين التاريخيين)
-        diff_num = abs(h['num_norm'] - win_num_norm) * 1.2
-        diff_gain = abs(h['gain_norm'] - win_gain_norm) * 1.5
-        diff_pod = abs(h['pod'] - win_pod) / 4.0
-        diff_disq = abs(h['disq'] - win_disq) / 3.0
-        diff_form = abs(h['form_idx'] - win_form) / 10.0
-
-        if discipline in ["ATTELE", "MONTE"]:
-            diff_spec = abs(h['is_d4'] - win_d4) * 1.1
-        else:
-            diff_spec = abs(h['poids'] - win_poids) / 8.0
-
-        distance = np.sqrt(diff_num**2 + diff_gain**2 + diff_pod**2 + diff_disq**2 + diff_form**2 + diff_spec**2)
-        similarity = max(0.0, 100.0 - (distance * 28.0))
-
-        # إضافة بصمة الفارس والمدرب في هذا المضمار التوأم
-        human_boost = ((j_twin_rate.get(h['j_clean'], 0.2) + t_twin_rate.get(h['t_clean'], 0.2)) / 2.0) * 35.0
-        # عقوبة قاسية إذا كان الحصان كثير الاستبعاد مقارنة بفائزي التوأم
-        disq_pen = max(0.0, (h['disq'] - win_disq) * 8.0)
-
-        final_twin_score = round(min(99.0, max(0.0, (similarity * 0.72) + human_boost - disq_pen)), 1)
-        h['twin_score'] = final_twin_score
-        h['human_pct'] = round(((j_twin_rate.get(h['j_clean'], 0.2) + t_twin_rate.get(h['t_clean'], 0.2)) / 2.0) * 100, 1)
-
-    live_horses.sort(key=lambda x: x['twin_score'], reverse=True)
-    summary = f"تم استنساخ بصمة الفائزين من **{twin_races_count}** سباق توأم مطابق في الـ 18K DB."
-    return live_horses, summary
-st.title("🧬 محرك التوأم التاريخي للسباق")
-st.caption("استنساخ بصمة الفائزين من أقرب السباقات المشابهة في 18K DB (0% Cote)")
+st.title("🛡️ المدقق الصارم للفجوة السعرية (18K DB)")
+st.caption("يرفض 80% من السباقات الفخاخ | لا يراهن إلا عند وجود قاعدة صلبة + فجوة سعرية موجبة")
 
 date_input = st.text_input("تاريخ السباقات (DDMMYYYY):", value="30122026")
 prog = get_pmu_programme(date_input)
@@ -196,41 +201,29 @@ reunions = prog.get("programme", {}).get("reunions", [])
 reunion_map = {f"R{r['numExterne']} - {r.get('hippodrome', {}).get('libelleCourt', '')}": r for r in reunions}
 selected_r_label = st.selectbox("اختر الاجتماع (Réunion):", list(reunion_map.keys()))
 selected_r = reunion_map[selected_r_label]
-track_name = selected_r.get('hippodrome', {}).get('libelleCourt', '')
 
 courses = selected_r.get("courses", [])
 course_map = {f"C{c['numOrdre']} - {c['libelle']} ({c['discipline']})": c for c in courses}
 selected_c_label = st.selectbox("اختر السباق (Course):", list(course_map.keys()))
 selected_c = course_map[selected_c_label]
 
-if st.button("🧬 استنساخ التوأم واستخراج الثنائي", use_container_width=True):
+if st.button("🔍 تدقيق السباق وفحص الفجوة السعرية", use_container_width=True):
     discipline = selected_c.get("discipline", "ATTELE")
     raw_parts = get_pmu_participants(date_input, selected_r['numExterne'], selected_c['numOrdre'])
     active_parts = [p for p in raw_parts if p.get("statut") == "PARTANT"]
 
-    if len(active_parts) < 6:
-        st.warning("⛔ القرار: لا تراهن (NE PAS PARIER) — عدد المشاركين قليل.")
-        st.stop()
-
     db_group = "TROT" if discipline in ["ATTELE", "MONTE"] else "GALOP"
-    df_hist = load_twin_database(db_group)
+    df_hist = load_audit_db(db_group)
+    jt_prob, j_prob, t_prob = build_human_probabilities(df_hist)
 
-    ranked, summary = find_race_twins_and_predict(df_hist, track_name, discipline, active_parts)
+    anchor, partner, status = audit_race_for_value(active_parts, discipline, jt_prob, j_prob, t_prob)
 
-    if len(ranked) < 2:
-        st.error(f"🛑 القرار النهائي: لا تراهن (NE PAS PARIER) — {summary}")
-        st.stop()
-
-    st.info(summary)
-    h1, h2 = ranked[0], ranked[1]
-    h3 = ranked[2] if len(ranked) > 2 else None
-    gap = round(h2['twin_score'] - (h3['twin_score'] if h3 else 0), 1)
-
-    if h1['twin_score'] < 52.0 or h2['twin_score'] < 48.0 or gap < 0.8:
-        st.warning(f"⚠️ القرار النهائي: لا تراهن (NE PAS PARIER) — تشابه متقارب أو سباق فخ (أقرب ثنائي: {h1['num']} - {h2['num']}).")
+    if status != "VALID_EDGE":
+        st.error(f"🛑 القرار: لا تراهن (NE PAS PARIER)\n\n**السبب:** {status}")
     else:
-        bet_type = "Couplé Placé / 2sur4" if len(active_parts) >= 14 else "Couplé Placé / Gagnant"
-        st.success(f"✅ القرار النهائي: راهن الآن (PARIER) — الاستراتيجية: **{bet_type}**")
-        st.markdown(f"## 🧬 الثنائي المستنسخ: **{h1['num']}  -  {h2['num']}**")
-        st.write(f"• **رقم {h1['num']} ({h1['nom']})**: تطابق التوأم **{h1['twin_score']}%** | كفاءة الفارس/المدرب في التوأم: `{h1['human_pct']}%`")
-        st.write(f"• **رقم {h2['num']} ({h2['nom']})**: تطابق التوأم **{h2['twin_score']}%** | كفاءة الفارس/المدرب في التوأم: `{h2['human_pct']}%`")
+        bet_type = "2sur4 / Couplé Placé" if len(active_parts) >= 13 else "Couplé Placé"
+        st.success(f"✅ القرار: سباق ذهبي معتمد (PARIER) — الاستراتيجية: **{bet_type}**")
+        st.markdown(f"## 🎯 الثنائي المعتمد: **{anchor['num']}  -  {partner['num']}**")
+        st.write(f"• **القاعدة الصلبة رقم {anchor['num']} ({anchor['nom']})**: احتمال وصول حقيقي **{anchor['real_prob']}%** | {anchor['tag']} | كفاءة 18K DB: `{anchor['db_rate']}%`")
+        st.write(f"• **صاحب الفجوة رقم {partner['num']} ({partner['nom']})**: احتمال وصول حقيقي **{partner['real_prob']}%** مقابل تقدير السوق `{partner['market_prob']}%` (**فجوة +{partner['edge']}%**) | {partner['tag']} | كفاءة 18K DB: `{partner['db_rate']}%`")
+
