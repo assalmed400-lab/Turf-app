@@ -56,12 +56,9 @@ def analyze_horse(p, discipline):
     places = p.get("nombrePlaces", 0) or 0
     gains = (p.get("gainsParticipant", {}) or {}).get("gainsCarriere", 0) or 0
 
-    if courses < 4:
-        return None
-
-    podium_rate = ((victoires + places) / courses) * 100.0
-    win_rate = (victoires / courses) * 100.0
-    avg_gain = (gains / 100.0) / courses
+    podium_rate = ((victoires + places) / courses * 100.0) if courses > 0 else 0.0
+    win_rate = (victoires / courses * 100.0) if courses > 0 else 0.0
+    avg_gain = ((gains / 100.0) / courses) if courses > 0 else 0.0
 
     musique = p.get("musique", "")
     top3_rec, disq_rec = parse_musique(musique)
@@ -82,6 +79,8 @@ def analyze_horse(p, discipline):
             tech_bonus += 5.0
 
     market_score = max(0.0, 30.0 - float(cote_ref))
+    exp_penalty = -12.0 if courses < 4 else 0.0
+
     score = (
         (podium_rate * 0.45) +
         (win_rate * 0.25) +
@@ -89,12 +88,14 @@ def analyze_horse(p, discipline):
         (top3_rec * 3.5) -
         (disq_rec * 5.0) +
         tech_bonus +
-        (market_score * 0.65)
+        (market_score * 0.65) +
+        exp_penalty
     )
 
     return {
         "num": num,
         "nom": nom,
+        "courses": courses,
         "score": round(score, 2),
         "podium": round(podium_rate, 1),
         "win": round(win_rate, 1),
@@ -104,9 +105,6 @@ def analyze_horse(p, discipline):
     }
 
 def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_partants):
-    if reunion_num > 4:
-        return None
-
     url = build_pmu_url(f"{date_str}/R{reunion_num}/C{course_num}/participants")
     data = fetch_json(url)
     if not data or "participants" not in data:
@@ -118,12 +116,15 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
         if res:
             analyzed.append(res)
 
-    if len(analyzed) < 6 or nb_partants < 7 or nb_partants > 16:
+    if len(analyzed) < 3:
         return None
 
     analyzed.sort(key=lambda x: x["score"], reverse=True)
     top3 = analyzed[:3]
-    fourth = analyzed[3]
+    fourth = analyzed[3] if len(analyzed) > 3 else {"score": 0}
+
+    excluded_hippos = ["MONS", "GHLIN", "SANTIAGO", "PALERMO", "SON PARDO", "AVENCHES", "WOLVEGA", "HAPPY VALLEY", "SHA TIN"]
+    is_foreign = reunion_num > 4 or any(ex in hippo.upper() for ex in excluded_hippos)
 
     disc_up = discipline.upper()
     is_obstacle = any(k in disc_up for k in ["HAIE", "STEEPLE", "CROSS"])
@@ -132,11 +133,12 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
     if is_obstacle:
         min_podium, min_gap, max_disq = 65.0, 4.0, 0
     elif is_plat:
-        min_podium, min_gap, max_disq = 48.0, 2.3, 0
+        min_podium, min_gap, max_disq = 54.0, 2.8, 0
     else:
         min_podium, min_gap, max_disq = 56.0, 2.5, 1
 
-    all_solid = all(h["podium"] >= min_podium and h["disq"] <= max_disq for h in top3)
+    valid_count = 7 <= nb_partants <= 16
+    all_solid = all(h["courses"] >= 4 and h["podium"] >= min_podium and h["disq"] <= max_disq for h in top3)
     clear_gap = (top3[2]["score"] - fourth["score"]) >= min_gap
 
     avg_podium = sum(h["podium"] for h in top3) / 3.0
@@ -152,10 +154,9 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
         "discipline": discipline,
         "nb": nb_partants,
         "top3": top3,
-        "is_gold": (all_solid and clear_gap),
+        "is_gold": (not is_foreign and valid_count and all_solid and clear_gap),
         "strategy": strategy
     }
-
 st.title("🏇 Turf AI — محرك السباقات الذهبية (Sorec)")
 
 selected_date = st.date_input("تاريخ السباق:", datetime.date.today())
