@@ -4,6 +4,13 @@ import requests
 import re
 
 st.set_page_config(page_title="Turf AI - 3-Horse Fortress", layout="centered")
+import os
+for f in ["trot_history.csv", "galop_history.csv"]:
+    if os.path.exists(f):
+        st.sidebar.success(f"✅ {f}: موجود ({os.path.getsize(f)//1024} KB)")
+    else:
+        st.sidebar.error(f"❌ {f}: غير موجود في المسار الرئيسي!")
+
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Linux; Android 13; SM-G991B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
