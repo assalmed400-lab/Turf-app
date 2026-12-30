@@ -106,6 +106,10 @@ def analyze_horse(p, discipline):
     }
 
 def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_partants):
+    # حصر التحليل في الاجتماعات الفرنسية المعتمدة في Sorec (R1 إلى R4)
+    if reunion_num > 4:
+        return None
+
     url = build_pmu_url(f"{date_str}/R{reunion_num}/C{course_num}/participants")
     data = fetch_json(url)
     if not data or "participants" not in data:
@@ -117,24 +121,23 @@ def evaluate_race(reunion_num, course_num, date_str, hippo, discipline, nb_parta
         if res:
             analyzed.append(res)
 
-    if len(analyzed) < 6 or nb_partants < 7 or nb_partants > 16:
+    if len(analyzed) < 6 or nb_partants < 7 or nb_partants > 15:
         return None
 
     analyzed.sort(key=lambda x: x["score"], reverse=True)
     top3 = analyzed[:3]
     fourth = analyzed[3]
 
-    # فلتر السباقات الذهبية المطور (تشديد خاص على العوائق)
+    # تشديد الفلتر لاستخراج نخبة السباقات الذهبية فقط (4-7 سباقات يومياً)
     is_obstacle = any(k in discipline.upper() for k in ["HAIE", "STEEPLE", "CROSS"])
-    min_podium = 65.0 if is_obstacle else 54.0
-    min_gap = 4.5 if is_obstacle else 2.2
+    min_podium = 70.0 if is_obstacle else 60.0
+    min_gap = 5.5 if is_obstacle else 3.2
 
-    all_solid = all(h["podium"] >= min_podium and h["disq"] <= 1 for h in top3)
+    all_solid = all(h["podium"] >= min_podium and h["disq"] == 0 for h in top3)
     clear_gap = (top3[2]["score"] - fourth["score"]) >= min_gap
 
-    # تحديد الاستراتيجية المغربية المناسبة (Sorec)
     avg_podium = sum(h["podium"] for h in top3) / 3.0
-    if avg_podium >= 68.0 and not is_obstacle:
+    if avg_podium >= 72.0 and not is_obstacle:
         strategy = "Couplé Placé Combiné + Couplé Gagnant / Trio (3 أرقام)"
     else:
         strategy = "Couplé Placé Combiné (3 أرقام = 3 تذاكر)"
